@@ -64,6 +64,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/cors"
+	"github.com/gofiber/fiber/v2/middleware/helmet"
 	"github.com/gofiber/fiber/v2/middleware/logger"
 	"github.com/gofiber/fiber/v2/middleware/recover"
 	"golang.org/x/crypto/bcrypt"
@@ -297,6 +298,10 @@ func main() {
 
 	// 8. Global Middlewares
 	app.Use(recover.New())
+	app.Use(helmet.New(helmet.Config{
+		// Allow frontend (erp-web-v2 / erp-expense-upload) on another origin to embed /uploads images
+		CrossOriginResourcePolicy: "cross-origin",
+	}))
 	app.Use(logger.New(logger.Config{
 		Format: "[${time}] ${status} - ${latency} ${method} ${path}\n",
 	}))
