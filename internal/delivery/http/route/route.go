@@ -1,11 +1,14 @@
 package route
 
 import (
+	"time"
+
 	"chawy-erp-api/internal/delivery/http/handler"
 	"chawy-erp-api/internal/delivery/http/middleware"
 	perm "chawy-erp-api/internal/domain/permission"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/limiter"
 )
 
 type Config struct {
@@ -68,24 +71,52 @@ func RegisterRoutes(cfg Config) {
 		})
 	})
 
+	// Rate limiters for sensitive / public endpoints
+	authLimiter := limiter.New(limiter.Config{
+		Max:        20,
+		Expiration: 1 * time.Minute,
+		LimitReached: func(c *fiber.Ctx) error {
+			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
+				"success": false,
+				"error": fiber.Map{
+					"code":    "RATE_LIMIT_EXCEEDED",
+					"message": "Too many authentication requests, please try again later",
+				},
+			})
+		},
+	})
+	publicUploadLimiter := limiter.New(limiter.Config{
+		Max:        30,
+		Expiration: 1 * time.Minute,
+		LimitReached: func(c *fiber.Ctx) error {
+			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
+				"success": false,
+				"error": fiber.Map{
+					"code":    "RATE_LIMIT_EXCEEDED",
+					"message": "Too many requests, please try again later",
+				},
+			})
+		},
+	})
+
 	// Auth Routes (Public)
 	authGroup := api.Group("/auth")
-	authGroup.Post("/register", cfg.AuthHandler.Register)
-	authGroup.Post("/login", cfg.AuthHandler.Login)
+	authGroup.Post("/register", authLimiter, cfg.AuthHandler.Register)
+	authGroup.Post("/login", authLimiter, cfg.AuthHandler.Login)
 	authGroup.Get("/me", middleware.AuthMiddleware(cfg.JWTSecret, cfg.UserStatusLoader), cfg.AuthHandler.Me)
 
 	// Public Expense Upload Routes (for mobile quick upload & LINE OA integration)
-	publicExpenses := api.Group("/public/expenses")
+	publicExpenses := api.Group("/public/expenses", publicUploadLimiter)
 	publicExpenses.Post("/scan-receipt", cfg.FinanceHandler.ScanReceipt)
 	publicExpenses.Post("/", cfg.FinanceHandler.CreateExpense)
 	publicExpenses.Post("", cfg.FinanceHandler.CreateExpense)
 	publicExpenses.Post("/scan", cfg.FinanceHandler.ScanReceipt)
 
 	// Direct public scan alias for erp-expense-upload
-	api.Post("/scan", cfg.FinanceHandler.ScanReceipt)
+	api.Post("/scan", publicUploadLimiter, cfg.FinanceHandler.ScanReceipt)
 
 	// Public Income Upload Routes (for LINE OA / erp-expense-upload /income)
-	publicIncomes := api.Group("/public/incomes")
+	publicIncomes := api.Group("/public/incomes", publicUploadLimiter)
 	publicIncomes.Post("/scan-slip", cfg.FinanceHandler.ScanIncomeSlip)
 	publicIncomes.Post("/", cfg.FinanceHandler.CreateIncome)
 	publicIncomes.Post("", cfg.FinanceHandler.CreateIncome)

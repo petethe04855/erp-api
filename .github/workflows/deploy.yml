@@ -64,7 +64,19 @@ jobs:
             exit 1
           fi
 
-      - name: Build and transfer image
+      - name: Build Docker image
+        run: docker build -t erp-api:${GITHUB_SHA} .
+
+      - name: Scan Docker image (Trivy)
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          image-ref: erp-api:${GITHUB_SHA}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: CRITICAL
+
+      - name: Transfer image to VPS
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -73,7 +85,6 @@ jobs:
           ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes \
             "$VPS_USER@$VPS_HOST" true
 
-          docker build -t erp-api:${GITHUB_SHA} .
           docker save erp-api:${GITHUB_SHA} | ssh -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" docker load
 
       - name: Deploy and check API
