@@ -151,8 +151,8 @@ func TestAuthFlowAndUserManagement(t *testing.T) {
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewReader(regBody))
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := app.Test(req)
-	assert.NoError(t, err)
+	resp, err := app.Test(req, -1)
+	require.NoError(t, err)
 	assert.Equal(t, http.StatusCreated, resp.StatusCode)
 
 	var regRes struct {
@@ -175,8 +175,8 @@ func TestAuthFlowAndUserManagement(t *testing.T) {
 	})
 	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewReader(regBody2))
 	req2.Header.Set("Content-Type", "application/json")
-	resp2, err := app.Test(req2)
-	assert.NoError(t, err)
+	resp2, err := app.Test(req2, -1)
+	require.NoError(t, err)
 	assert.Equal(t, http.StatusCreated, resp2.StatusCode)
 
 	var regRes2 struct {
@@ -192,22 +192,22 @@ func TestAuthFlowAndUserManagement(t *testing.T) {
 	// 3. Get Permission Matrix
 	reqMatrix := httptest.NewRequest(http.MethodGet, "/api/v1/rbac/permission-matrix", nil)
 	reqMatrix.Header.Set("Authorization", "Bearer "+ownerToken)
-	respMatrix, err := app.Test(reqMatrix)
-	assert.NoError(t, err)
+	respMatrix, err := app.Test(reqMatrix, -1)
+	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, respMatrix.StatusCode)
 
 	// 4. Sales user tries to list users -> 403 Forbidden
 	reqListForbidden := httptest.NewRequest(http.MethodGet, "/api/v1/users", nil)
 	reqListForbidden.Header.Set("Authorization", "Bearer "+salesToken)
-	respForbidden, err := app.Test(reqListForbidden)
-	assert.NoError(t, err)
+	respForbidden, err := app.Test(reqListForbidden, -1)
+	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, respForbidden.StatusCode)
 
 	// 5. Owner lists users -> 200 OK
 	reqListOK := httptest.NewRequest(http.MethodGet, "/api/v1/users", nil)
 	reqListOK.Header.Set("Authorization", "Bearer "+ownerToken)
-	respOK, err := app.Test(reqListOK)
-	assert.NoError(t, err)
+	respOK, err := app.Test(reqListOK, -1)
+	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, respOK.StatusCode)
 
 	// 6. Owner tries to deactivate self -> 400 Bad Request (CANNOT_MODIFY_SELF)
@@ -215,16 +215,16 @@ func TestAuthFlowAndUserManagement(t *testing.T) {
 	reqSelfDeact := httptest.NewRequest(http.MethodPut, "/api/v1/users/1/status", bytes.NewReader(statusBody))
 	reqSelfDeact.Header.Set("Authorization", "Bearer "+ownerToken)
 	reqSelfDeact.Header.Set("Content-Type", "application/json")
-	respSelfDeact, err := app.Test(reqSelfDeact)
-	assert.NoError(t, err)
+	respSelfDeact, err := app.Test(reqSelfDeact, -1)
+	require.NoError(t, err)
 	assert.Equal(t, http.StatusBadRequest, respSelfDeact.StatusCode)
 
 	// 7. Owner deactivates sales user -> 200 OK
 	reqSalesDeact := httptest.NewRequest(http.MethodPut, "/api/v1/users/2/status", bytes.NewReader(statusBody))
 	reqSalesDeact.Header.Set("Authorization", "Bearer "+ownerToken)
 	reqSalesDeact.Header.Set("Content-Type", "application/json")
-	respSalesDeact, err := app.Test(reqSalesDeact)
-	assert.NoError(t, err)
+	respSalesDeact, err := app.Test(reqSalesDeact, -1)
+	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, respSalesDeact.StatusCode)
 
 	// 8. Deactivated user attempts login -> 403 Forbidden (ACCOUNT_DISABLED)
@@ -234,8 +234,8 @@ func TestAuthFlowAndUserManagement(t *testing.T) {
 	})
 	reqLoginDisabled := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewReader(loginBody))
 	reqLoginDisabled.Header.Set("Content-Type", "application/json")
-	respLoginDisabled, err := app.Test(reqLoginDisabled)
-	assert.NoError(t, err)
+	respLoginDisabled, err := app.Test(reqLoginDisabled, -1)
+	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, respLoginDisabled.StatusCode)
 
 	// 9. Owner tries to deactivate self via PUT /users/1 (API-34) -> 400 Bad Request
@@ -245,8 +245,8 @@ func TestAuthFlowAndUserManagement(t *testing.T) {
 	reqPutSelfDeact := httptest.NewRequest(http.MethodPut, "/api/v1/users/1", bytes.NewReader(deactUpdateBody))
 	reqPutSelfDeact.Header.Set("Authorization", "Bearer "+ownerToken)
 	reqPutSelfDeact.Header.Set("Content-Type", "application/json")
-	respPutSelfDeact, err := app.Test(reqPutSelfDeact)
-	assert.NoError(t, err)
+	respPutSelfDeact, err := app.Test(reqPutSelfDeact, -1)
+	require.NoError(t, err)
 	assert.Equal(t, http.StatusBadRequest, respPutSelfDeact.StatusCode)
 }
 
@@ -276,8 +276,8 @@ func TestAuthHandler_ChangePassword(t *testing.T) {
 	t.Run("Invalid body returns 400", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", bytes.NewReader([]byte("invalid json")))
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := app.Test(req)
-		assert.NoError(t, err)
+		resp, err := app.Test(req, -1)
+		require.NoError(t, err)
 		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 	})
 
@@ -286,8 +286,8 @@ func TestAuthHandler_ChangePassword(t *testing.T) {
 		reqBody, _ := json.Marshal(dto.ChangePasswordRequest{NewPassword: ""})
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", bytes.NewReader(reqBody))
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := app.Test(req)
-		assert.NoError(t, err)
+		resp, err := app.Test(req, -1)
+		require.NoError(t, err)
 		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 	})
 
@@ -296,8 +296,8 @@ func TestAuthHandler_ChangePassword(t *testing.T) {
 		reqBody, _ := json.Marshal(dto.ChangePasswordRequest{NewPassword: "123"})
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", bytes.NewReader(reqBody))
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := app.Test(req)
-		assert.NoError(t, err)
+		resp, err := app.Test(req, -1)
+		require.NoError(t, err)
 		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 	})
 
@@ -311,8 +311,8 @@ func TestAuthHandler_ChangePassword(t *testing.T) {
 		reqBody, _ := json.Marshal(dto.ChangePasswordRequest{NewPassword: "NewPassword123"})
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", bytes.NewReader(reqBody))
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := appNotFound.Test(req)
-		assert.NoError(t, err)
+		resp, err := appNotFound.Test(req, -1)
+		require.NoError(t, err)
 		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 	})
 
@@ -321,7 +321,7 @@ func TestAuthHandler_ChangePassword(t *testing.T) {
 		reqBody, _ := json.Marshal(dto.ChangePasswordRequest{NewPassword: "NewPassword123"})
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", bytes.NewReader(reqBody))
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := app.Test(req, 5000)
+		resp, err := app.Test(req, -1)
 		require.NoError(t, err)
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -342,8 +342,8 @@ func TestAuthHandler_ChangePassword(t *testing.T) {
 		reqBody, _ := json.Marshal(dto.ChangePasswordRequest{NewPassword: "NewPassword123"})
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", bytes.NewReader(reqBody))
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := appNoAuth.Test(req)
-		assert.NoError(t, err)
+		resp, err := appNoAuth.Test(req, -1)
+		require.NoError(t, err)
 		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	})
 }
@@ -373,8 +373,8 @@ func TestChangePassword_RouteIntegration(t *testing.T) {
 	})
 	reqLogin := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewReader(loginBody))
 	reqLogin.Header.Set("Content-Type", "application/json")
-	respLogin, err := app.Test(reqLogin)
-	assert.NoError(t, err)
+	respLogin, err := app.Test(reqLogin, -1)
+	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, respLogin.StatusCode)
 
 	var loginRes struct {
@@ -390,8 +390,8 @@ func TestChangePassword_RouteIntegration(t *testing.T) {
 	// 2. Accessing other protected route (e.g. /api/v1/rbac/permission-matrix) should return 403 PASSWORD_RESET_REQUIRED
 	reqBlocked := httptest.NewRequest(http.MethodGet, "/api/v1/rbac/permission-matrix", nil)
 	reqBlocked.Header.Set("Authorization", "Bearer "+token)
-	respBlocked, err := app.Test(reqBlocked)
-	assert.NoError(t, err)
+	respBlocked, err := app.Test(reqBlocked, -1)
+	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, respBlocked.StatusCode)
 
 	// 3. /api/v1/auth/change-password should be ALLOWED through middleware even when mustReset is true
@@ -401,15 +401,15 @@ func TestChangePassword_RouteIntegration(t *testing.T) {
 	reqChange := httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", bytes.NewReader(changeBody))
 	reqChange.Header.Set("Authorization", "Bearer "+token)
 	reqChange.Header.Set("Content-Type", "application/json")
-	respChange, err := app.Test(reqChange)
-	assert.NoError(t, err)
+	respChange, err := app.Test(reqChange, -1)
+	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, respChange.StatusCode)
 
 	// 4. After password change, /api/v1/auth/me should return mustResetPassword = false
 	reqMe := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
 	reqMe.Header.Set("Authorization", "Bearer "+token)
-	respMe, err := app.Test(reqMe)
-	assert.NoError(t, err)
+	respMe, err := app.Test(reqMe, -1)
+	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, respMe.StatusCode)
 
 	var meRes struct {
@@ -421,7 +421,7 @@ func TestChangePassword_RouteIntegration(t *testing.T) {
 	// 5. Subsequent access to protected routes should now be allowed
 	reqAllowed := httptest.NewRequest(http.MethodGet, "/api/v1/rbac/permission-matrix", nil)
 	reqAllowed.Header.Set("Authorization", "Bearer "+token)
-	respAllowed, err := app.Test(reqAllowed)
-	assert.NoError(t, err)
+	respAllowed, err := app.Test(reqAllowed, -1)
+	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, respAllowed.StatusCode)
 }
