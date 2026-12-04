@@ -17,6 +17,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -126,7 +127,6 @@ func setupTestApp(repo domainAuth.Repository, secret string) *fiber.App {
 	app := fiber.New()
 	uc := usecaseAuth.NewAuthUsecase(repo, secret, "24", nil)
 	authH := handler.NewAuthHandler(uc)
-
 
 	route.RegisterRoutes(route.Config{
 		App:              app,
@@ -321,8 +321,8 @@ func TestAuthHandler_ChangePassword(t *testing.T) {
 		reqBody, _ := json.Marshal(dto.ChangePasswordRequest{NewPassword: "NewPassword123"})
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", bytes.NewReader(reqBody))
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := app.Test(req)
-		assert.NoError(t, err)
+		resp, err := app.Test(req, 5000)
+		require.NoError(t, err)
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
 
 		var res struct {
