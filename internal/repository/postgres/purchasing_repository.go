@@ -237,7 +237,7 @@ func (r *PurchasingRepository) FindAllGoodsIssues(ctx context.Context, q purchas
 		offset = 0
 	}
 
-	err := tx.Preload("Items").Offset(offset).Limit(q.Limit).Order("id DESC").Find(&items).Error
+	err := tx.Offset(offset).Limit(q.Limit).Order("id DESC").Find(&items).Error
 	return items, total, err
 }
 
