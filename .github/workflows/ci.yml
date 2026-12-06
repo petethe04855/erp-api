@@ -10,14 +10,10 @@ on:
     branches:
       - main
       - dev
+  workflow_call:
 
-# least-privilege: read-only is enough for this pipeline
 permissions:
   contents: read
-
-defaults:
-  run:
-    working-directory: erp-api-v2 # Go module lives here, not at repo root
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -32,11 +28,8 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # สำคัญ: จำเป็นสำหรับ Gitleaks เพื่อสแกนประวัติ commit ย้อนหลัง
+          fetch-depth: 0 # จำเป็นสำหรับ Gitleaks เพื่อสแกนประวัติ commit ย้อนหลัง
 
-      # ---------------------------------------------
-      # สแกนตรวจจับ Secret / Token / .env หลุด (runs at repo root, covers all modules)
-      # ---------------------------------------------
       - name: Secret Scan (Gitleaks)
         uses: gitleaks/gitleaks-action@v2
         env:
@@ -45,32 +38,31 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: 'erp-api-v2/go.mod'
+          go-version-file: "go.mod"
           cache: true
 
       - name: Download Go Modules
         run: go mod download
 
+      - name: Static Analysis (go vet)
+        run: go vet ./...
+
       - name: Run Unit Tests
-        run: go test -v -count=1 ./...
+        run: go test -race -count=1 ./...
 
       - name: Run Vulnerability Scan (govulncheck)
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+          go install golang.org/x/vuln/cmd/govulncheck@latest
           govulncheck ./...
 
       - name: Verify Go Build
-        run: go build -v -o api ./cmd/api
+        run: go build -v -o /tmp/api ./cmd/api
 
-  # ---------------------------------------------
-  # แจ้งผลผ่าน Discord webhook เมื่อ pipeline จบ (ทั้ง success และ fail)
-  # ตั้ง secret DISCORD_WEBHOOK_URL ใน repo ก่อน (Settings → Secrets → Actions)
-  # ---------------------------------------------
   notify-discord:
     name: Notify Discord
     needs: [test-and-scan]
     runs-on: ubuntu-latest
-    if: always()
+    if: always() && github.event_name != 'workflow_call'
     permissions:
       contents: read
     steps:
@@ -79,7 +71,7 @@ jobs:
           WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           JOB_RESULT: ${{ needs.test-and-scan.result }}
           BRANCH: ${{ github.ref_name }}
-          COMMIT_MSG: ${{ github.event.head_commit.message }}
+          COMMIT_MSG: ${{ github.event.head_commit.message || github.event.pull_request.title || 'CI Run' }}
           ACTOR: ${{ github.actor }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
@@ -104,64 +96,12 @@ jobs:
 
           jq -n --arg title "$TITLE" --arg color "$COLOR" \
                 --arg fields "**Branch:** $BRANCH
-**Commit:** $SHA_SHORT - $COMMIT_MSG
-**Triggered by:** $ACTOR
-**Result:** $JOB_RESULT" \
+          **Commit:** $SHA_SHORT - $COMMIT_MSG
+          **Triggered by:** $ACTOR
+          **Result:** $JOB_RESULT" \
                 --arg url "$RUN_URL" \
                 '{embeds: [{title: $title, description: ($fields), color: ($color|tonumber), url: $url}]}' \
                 > payload.json
 
           curl -sS -X POST -H "Content-Type: application/json" \
                --data @payload.json "$WEBHOOK_URL"
-
-# name: Go Backend CI & Security Scan
-
-# on:
-#   push:
-#     branches:
-#       - main
-#       - dev
-#       - 'dev/**'
-#   pull_request:
-#     branches:
-#       - main
-#       - dev
-
-# jobs:
-#   test-and-scan:
-#     name: Test, Security Scan & Build
-#     runs-on: ubuntu-latest
-
-#     steps:
-#       - name: Checkout Code
-#         uses: actions/checkout@v4
-#         with:
-#           fetch-depth: 0 # สำคัญ: จำเป็นสำหรับ Gitleaks เพื่อสแกนประวัติ commit ย้อนหลัง
-
-#       # ---------------------------------------------
-#       # สแกนตรวจจับ Secret / Token / .env หลุด
-#       # ---------------------------------------------
-#       - name: Secret Scan (Gitleaks)
-#         uses: gitleaks/gitleaks-action@v2
-#         env:
-#           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-#       - name: Set up Go
-#         uses: actions/setup-go@v5
-#         with:
-#           go-version-file: 'go.mod'
-#           cache: true
-
-#       - name: Download Go Modules
-#         run: go mod download
-
-#       - name: Run Unit Tests
-#         run: go test -v -count=1 ./...
-
-#       - name: Run Vulnerability Scan (govulncheck)
-#         run: |
-#           go install golang.org/x/vuln/cmd/govulncheck@latest
-#           govulncheck ./...
-
-#       - name: Verify Go Build
-#         run: go build -v -o api ./cmd/api
