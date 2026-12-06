@@ -72,6 +72,8 @@ func (r *ShopeeOrderRepository) BulkInsert(ctx context.Context, orders []shopee.
 							return err
 						}
 						hasNewItems = true
+					} else if err != nil {
+						return err
 					}
 				}
 				if hasNewItems {

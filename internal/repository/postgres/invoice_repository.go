@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"chawy-erp-api/internal/domain/invoice"
+	"chawy-erp-api/pkg/database"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -19,13 +20,17 @@ func NewInvoiceRepository(db *gorm.DB) invoice.Repository {
 	return &InvoiceRepository{db: db}
 }
 
+func (r *InvoiceRepository) getDB(ctx context.Context) *gorm.DB {
+	return database.GetDBFromContext(ctx, r.db)
+}
+
 func (r *InvoiceRepository) Create(ctx context.Context, inv *invoice.Invoice) error {
-	return r.db.WithContext(ctx).Create(inv).Error
+	return r.getDB(ctx).Create(inv).Error
 }
 
 func (r *InvoiceRepository) FindByID(ctx context.Context, id uint) (*invoice.Invoice, error) {
 	var inv invoice.Invoice
-	err := r.db.WithContext(ctx).First(&inv, id).Error
+	err := r.getDB(ctx).First(&inv, id).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
@@ -39,7 +44,7 @@ func (r *InvoiceRepository) FindByID(ctx context.Context, id uint) (*invoice.Inv
 // concurrent payments cannot overwrite each other's PaidAmount (FULL-18).
 func (r *InvoiceRepository) FindByIDForUpdate(ctx context.Context, id uint) (*invoice.Invoice, error) {
 	var inv invoice.Invoice
-	err := r.db.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).First(&inv, id).Error
+	err := r.getDB(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).First(&inv, id).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
@@ -51,7 +56,7 @@ func (r *InvoiceRepository) FindByIDForUpdate(ctx context.Context, id uint) (*in
 
 func (r *InvoiceRepository) FindByOrderID(ctx context.Context, orderID uint) (*invoice.Invoice, error) {
 	var inv invoice.Invoice
-	err := r.db.WithContext(ctx).Where("order_id = ?", orderID).First(&inv).Error
+	err := r.getDB(ctx).Where("order_id = ?", orderID).First(&inv).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
@@ -65,7 +70,7 @@ func (r *InvoiceRepository) FindByOrderID(ctx context.Context, orderID uint) (*i
 // order number, mirroring the workspace invoice lookup.
 func (r *InvoiceRepository) FindByOrderRef(ctx context.Context, orderID uint, orderNo string) (*invoice.Invoice, error) {
 	var inv invoice.Invoice
-	err := r.db.WithContext(ctx).Where("order_id = ? OR order_no = ?", orderID, orderNo).First(&inv).Error
+	err := r.getDB(ctx).Where("order_id = ? OR order_no = ?", orderID, orderNo).First(&inv).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
@@ -77,7 +82,7 @@ func (r *InvoiceRepository) FindByOrderRef(ctx context.Context, orderID uint, or
 
 func (r *InvoiceRepository) FindByInvoiceNo(ctx context.Context, no string) (*invoice.Invoice, error) {
 	var inv invoice.Invoice
-	err := r.db.WithContext(ctx).Where("invoice_no = ?", no).First(&inv).Error
+	err := r.getDB(ctx).Where("invoice_no = ?", no).First(&inv).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
@@ -91,14 +96,15 @@ func (r *InvoiceRepository) FindAll(ctx context.Context, q invoice.Query) ([]inv
 	var items []invoice.Invoice
 	var total int64
 
-	tx := r.db.WithContext(ctx).Model(&invoice.Invoice{})
+	tx := r.getDB(ctx).Model(&invoice.Invoice{})
 
 	if q.Search != "" {
-		pat := "%" + q.Search + "%"
-		tx = tx.Where("invoice_no ILIKE ? OR order_no ILIKE ? OR customer_name ILIKE ?", pat, pat, pat)
+		pat := likePattern(q.Search)
+		tx = tx.Where("invoice_no ILIKE ? ESCAPE '\\' OR order_no ILIKE ? ESCAPE '\\' OR customer_name ILIKE ? ESCAPE '\\'", pat, pat, pat)
 	}
 	if q.OverdueOnly {
-		today := time.Now().Truncate(24 * time.Hour)
+		now := time.Now().In(bangkokLocation())
+		today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, bangkokLocation())
 		tx = tx.Where("status != 'PAID' AND status != 'CANCELLED' AND due_date IS NOT NULL AND due_date < ? AND (amount - paid_amount) > 0", today)
 	}
 	if q.Status != "" {
@@ -109,15 +115,12 @@ func (r *InvoiceRepository) FindAll(ctx context.Context, q invoice.Query) ([]inv
 		return nil, 0, err
 	}
 
-	offset := (q.Page - 1) * q.Limit
-	if offset < 0 {
-		offset = 0
-	}
+	offset := calcOffset(q.Page, q.Limit)
 
 	err := tx.Offset(offset).Limit(q.Limit).Order("id DESC").Find(&items).Error
 	return items, total, err
 }
 
 func (r *InvoiceRepository) Update(ctx context.Context, inv *invoice.Invoice) error {
-	return r.db.WithContext(ctx).Save(inv).Error
+	return r.getDB(ctx).Save(inv).Error
 }

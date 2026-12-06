@@ -33,10 +33,8 @@ func (r *FormulaRepository) Update(ctx context.Context, formula *domainFormula.I
 			"name":        formula.Name,
 			"description": formula.Description,
 			"is_active":   formula.IsActive,
+			"image":       formula.Image,
 			"updated_at":  formula.UpdatedAt,
-		}
-		if formula.Image != "" || formula.Image == "" {
-			updates["image"] = formula.Image
 		}
 		if err := tx.Model(&domainFormula.InventoryFormula{}).
 			Where("code = ?", formula.Code).

@@ -217,131 +217,128 @@ func (u *salesReturnUsecase) Create(ctx context.Context, in CreateReturnInput) (
 		returnDate = *in.ReturnDate
 	}
 
-	var order *domainOrder.Order
-	var invoice *domainInvoice.Invoice
-	var returnedMap map[string]int
-
-	if in.ReturnType == domainReturn.ReturnTypeCustomer {
-		if in.OrderID == nil || *in.OrderID == 0 {
-			return nil, appErrors.NewAppError("ORDER_REQUIRED", "Order reference is required for CUSTOMER returns", 400)
-		}
-
-		var err error
-		order, err = u.orderRepo.FindByID(ctx, *in.OrderID)
-		if err != nil {
-			return nil, err
-		}
-		if order == nil {
-			return nil, appErrors.ErrNotFound
-		}
-		if order.Status != domainOrder.StatusShipped {
-			return nil, appErrors.NewAppError("ORDER_NOT_SHIPPED", fmt.Sprintf("Order %s must be in SHIPPED status to create a return", order.OrderNo), 400)
-		}
-
-		if u.invoiceRepo != nil {
-			invoice, _ = u.invoiceRepo.FindByOrderID(ctx, order.ID)
-		}
-
-		returnedMap, err = u.returnRepo.CountReturnedQtyByOrderAndSKU(ctx, order.ID, 0)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	// Prepare Order line price map and orderedQty map
-	orderPriceMap := make(map[string]float64)
-	orderQtyMap := make(map[string]int)
-	orderNameMap := make(map[string]string)
-	if order != nil {
-		for _, ol := range order.Items {
-			key := strings.ToUpper(strings.TrimSpace(ol.SKU))
-			orderPriceMap[key] = ol.Price
-			orderQtyMap[key] = ol.Quantity
-			orderNameMap[key] = ol.Name
-		}
-	}
-
-	returnNo := fmt.Sprintf("RT-%s-%04d", time.Now().Format("2006/01/02"), time.Now().UnixNano()%10000)
-	if u.seqUsecase != nil {
-		if genNo, err := u.seqUsecase.Generate(ctx, string(domainSeq.TypeSalesReturn), &returnDate); err == nil && genNo != "" {
-			returnNo = genNo
-		}
-	}
-
-	var subtotal float64
-	var totalQty int
-	var lines []domainReturn.SalesReturnLine
-
-
-	for _, l := range in.Lines {
-		if l.Quantity <= 0 {
-			return nil, appErrors.NewAppError("INVALID_QUANTITY", fmt.Sprintf("Quantity for %s must be greater than 0", l.SKU), 400)
-		}
-
-		cleanSKU := strings.ToUpper(strings.TrimSpace(l.SKU))
-		var unitPrice float64
-		var orderedQty int
-		var itemName string
+	var salesRet *domainReturn.SalesReturn
+	err := u.withTransaction(ctx, func(txCtx context.Context) error {
+		var order *domainOrder.Order
+		var invoice *domainInvoice.Invoice
+		var returnedMap map[string]int
 
 		if in.ReturnType == domainReturn.ReturnTypeCustomer {
-			oQty, ok := orderQtyMap[cleanSKU]
-			if !ok {
-				return nil, appErrors.NewAppError("SKU_NOT_IN_ORDER", fmt.Sprintf("Item %s was not part of order %s", l.SKU, order.OrderNo), 400)
+			if in.OrderID == nil || *in.OrderID == 0 {
+				return appErrors.NewAppError("ORDER_REQUIRED", "Order reference is required for CUSTOMER returns", 400)
 			}
-			orderedQty = oQty
-			unitPrice = orderPriceMap[cleanSKU]
-			itemName = orderNameMap[cleanSKU]
 
-			returnedSoFar := returnedMap[cleanSKU]
-			returnable := orderedQty - returnedSoFar
-			if l.Quantity > returnable {
-				return nil, appErrors.NewAppError("RETURN_QTY_EXCEEDS", fmt.Sprintf("Return quantity %d for %s exceeds available returnable quantity (%d)", l.Quantity, l.SKU, returnable), 400)
+			var err error
+			order, err = u.orderRepo.FindByIDForUpdate(txCtx, *in.OrderID)
+			if err != nil {
+				return err
 			}
-		} else {
-			// INTERNAL return
-			skuEntity, err := u.skuRepo.FindBySKU(ctx, cleanSKU)
-			if err == nil && skuEntity != nil {
-				unitPrice = skuEntity.Price
-				itemName = skuEntity.Name
+			if order == nil {
+				return appErrors.ErrNotFound
+			}
+			if order.Status != domainOrder.StatusShipped {
+				return appErrors.NewAppError("ORDER_NOT_SHIPPED", fmt.Sprintf("Order %s must be in SHIPPED status to create a return", order.OrderNo), 400)
+			}
+
+			if u.invoiceRepo != nil {
+				invoice, _ = u.invoiceRepo.FindByOrderID(txCtx, order.ID)
+			}
+
+			returnedMap, err = u.returnRepo.CountReturnedQtyByOrderAndSKU(txCtx, order.ID, 0)
+			if err != nil {
+				return err
+			}
+		}
+
+		// Prepare Order line price map and orderedQty map (summing duplicate SKU lines)
+		orderPriceMap := make(map[string]float64)
+		orderQtyMap := make(map[string]int)
+		orderNameMap := make(map[string]string)
+		if order != nil {
+			for _, ol := range order.Items {
+				key := strings.ToUpper(strings.TrimSpace(ol.SKU))
+				orderPriceMap[key] = ol.Price
+				orderQtyMap[key] += ol.Quantity
+				orderNameMap[key] = ol.Name
+			}
+		}
+
+		var subtotal float64
+		var totalQty int
+		var lines []domainReturn.SalesReturnLine
+		requestedQtyMap := make(map[string]int)
+
+		for _, l := range in.Lines {
+			if l.Quantity <= 0 {
+				return appErrors.NewAppError("INVALID_QUANTITY", fmt.Sprintf("Quantity for %s must be greater than 0", l.SKU), 400)
+			}
+
+			cleanSKU := strings.ToUpper(strings.TrimSpace(l.SKU))
+			requestedQtyMap[cleanSKU] += l.Quantity
+
+			var unitPrice float64
+			var orderedQty int
+			var itemName string
+
+			if in.ReturnType == domainReturn.ReturnTypeCustomer {
+				oQty, ok := orderQtyMap[cleanSKU]
+				if !ok {
+					return appErrors.NewAppError("SKU_NOT_IN_ORDER", fmt.Sprintf("Item %s was not part of order %s", l.SKU, order.OrderNo), 400)
+				}
+				orderedQty = oQty
+				unitPrice = orderPriceMap[cleanSKU]
+				itemName = orderNameMap[cleanSKU]
+
+				returnedSoFar := returnedMap[cleanSKU]
+				returnable := orderedQty - returnedSoFar
+				if requestedQtyMap[cleanSKU] > returnable {
+					return appErrors.NewAppError("RETURN_QTY_EXCEEDS", fmt.Sprintf("Return quantity %d for %s exceeds available returnable quantity (%d)", requestedQtyMap[cleanSKU], l.SKU, returnable), 400)
+				}
 			} else {
-				itemName = l.SKU
+				// INTERNAL return
+				skuEntity, err := u.skuRepo.FindBySKU(txCtx, cleanSKU)
+				if err == nil && skuEntity != nil {
+					unitPrice = skuEntity.Price
+					itemName = skuEntity.Name
+				} else {
+					itemName = l.SKU
+				}
 			}
-		}
 
-		cond := l.Condition
-		if cond == "" {
-			cond = domainReturn.ConditionGood
-		}
+			cond := l.Condition
+			if cond == "" {
+				cond = domainReturn.ConditionGood
+			}
 
-		// รูปยืนยันสภาพสินค้า: บังคับแนบสำหรับสินค้าเสียหาย/หมดอายุ
-		if err := validateEvidenceImages(l.EvidenceImages); err != nil {
-			return nil, err
-		}
-		if err := requireEvidenceForCondition(cond, l.EvidenceImages, l.SKU); err != nil {
-			return nil, err
-		}
+			// รูปยืนยันสภาพสินค้า: บังคับแนบสำหรับสินค้าเสียหาย/หมดอายุ
+			if err := validateEvidenceImages(l.EvidenceImages); err != nil {
+				return err
+			}
+			if err := requireEvidenceForCondition(cond, l.EvidenceImages, l.SKU); err != nil {
+				return err
+			}
 
-		// Restock is derived from condition: GOOD and WRONG_ITEM go back to
-		// sellable stock; DAMAGED/EXPIRED never re-enter available stock.
-		restock := true
-		if l.Restock != nil {
-			restock = *l.Restock && domainReturn.IsRestockable(cond)
-		}
-		if !domainReturn.IsRestockable(cond) {
-			restock = false
-		}
+			// Restock is derived from condition: GOOD and WRONG_ITEM go back to
+			// sellable stock; DAMAGED/EXPIRED never re-enter available stock.
+			restock := true
+			if l.Restock != nil {
+				restock = *l.Restock && domainReturn.IsRestockable(cond)
+			}
+			if !domainReturn.IsRestockable(cond) {
+				restock = false
+			}
 
-		reasonCode := l.ReasonCode
-		if reasonCode == "" {
-			reasonCode = domainReturn.DefaultReasonCodeFor(cond)
-		}
+			reasonCode := l.ReasonCode
+			if reasonCode == "" {
+				reasonCode = domainReturn.DefaultReasonCodeFor(cond)
+			}
 
-		lineAmount := float64(l.Quantity) * unitPrice
-		subtotal += lineAmount
-		totalQty += l.Quantity
+			lineAmount := float64(l.Quantity) * unitPrice
+			subtotal += lineAmount
+			totalQty += l.Quantity
 
-		lines = append(lines, domainReturn.SalesReturnLine{
-			SKU:            cleanSKU,
+			lines = append(lines, domainReturn.SalesReturnLine{
+				SKU:            cleanSKU,
 				Name:           itemName,
 				OrderedQty:     orderedQty,
 				Quantity:       l.Quantity,
@@ -353,38 +350,44 @@ func (u *salesReturnUsecase) Create(ctx context.Context, in CreateReturnInput) (
 				EvidenceImages: l.EvidenceImages,
 				LotRef:         l.LotRef,
 			})
-	}
+		}
 
-	netAmount := subtotal // In MVP netAmount mirrors subtotal (with in-vat inclusive)
+		returnNo := fmt.Sprintf("RT-%s-%04d", time.Now().Format("2006/01/02"), time.Now().UnixNano()%10000)
+		if u.seqUsecase != nil {
+			if genNo, err := u.seqUsecase.Generate(txCtx, string(domainSeq.TypeSalesReturn), &returnDate); err == nil && genNo != "" {
+				returnNo = genNo
+			}
+		}
 
-	salesRet := &domainReturn.SalesReturn{
-		ReturnNo:           returnNo,
-		ReturnType:         in.ReturnType,
-		WarehouseID:        in.WarehouseID,
-		ReturnDate:         returnDate,
-		Status:             domainReturn.StatusDraft,
-		Reason:             in.Reason,
-		Note:               in.Note,
-		TotalQty:           totalQty,
-		Subtotal:           subtotal,
-		NetAmount:          netAmount,
-		CreatedBy:          in.CreatedBy,
-		Lines:              lines,
-	}
+		netAmount := subtotal // In MVP netAmount mirrors subtotal (with in-vat inclusive)
 
-	if order != nil {
-		salesRet.OrderID = &order.ID
-		salesRet.OrderNo = order.OrderNo
-		salesRet.CustomerID = &order.CustomerID
-		salesRet.CustomerName = order.CustomerName
-		salesRet.Channel = order.Channel
-	}
-	if invoice != nil {
-		salesRet.InvoiceID = &invoice.ID
-		salesRet.InvoiceNo = invoice.InvoiceNo
-	}
+		salesRet = &domainReturn.SalesReturn{
+			ReturnNo:    returnNo,
+			ReturnType:  in.ReturnType,
+			WarehouseID: in.WarehouseID,
+			ReturnDate:  returnDate,
+			Status:      domainReturn.StatusDraft,
+			Reason:      in.Reason,
+			Note:        in.Note,
+			TotalQty:    totalQty,
+			Subtotal:    subtotal,
+			NetAmount:   netAmount,
+			CreatedBy:   in.CreatedBy,
+			Lines:       lines,
+		}
 
-	err := u.withTransaction(ctx, func(txCtx context.Context) error {
+		if order != nil {
+			salesRet.OrderID = &order.ID
+			salesRet.OrderNo = order.OrderNo
+			salesRet.CustomerID = &order.CustomerID
+			salesRet.CustomerName = order.CustomerName
+			salesRet.Channel = order.Channel
+		}
+		if invoice != nil {
+			salesRet.InvoiceID = &invoice.ID
+			salesRet.InvoiceNo = invoice.InvoiceNo
+		}
+
 		return u.returnRepo.Create(txCtx, salesRet)
 	})
 	if err != nil {
@@ -456,7 +459,7 @@ func (u *salesReturnUsecase) Update(ctx context.Context, id uint, in UpdateRetur
 			if order != nil {
 				for _, ol := range order.Items {
 					k := strings.ToUpper(strings.TrimSpace(ol.SKU))
-					orderQtyMap[k] = ol.Quantity
+					orderQtyMap[k] += ol.Quantity
 					orderPriceMap[k] = ol.Price
 					orderNameMap[k] = ol.Name
 				}
@@ -470,12 +473,14 @@ func (u *salesReturnUsecase) Update(ctx context.Context, id uint, in UpdateRetur
 		var subtotal float64
 		var totalQty int
 		var newLines []domainReturn.SalesReturnLine
+		requestedQtyMap := make(map[string]int)
 
 		for _, l := range in.Lines {
 			if l.Quantity <= 0 {
 				return appErrors.NewAppError("INVALID_QUANTITY", fmt.Sprintf("Quantity for %s must be greater than 0", l.SKU), 400)
 			}
 			cleanSKU := strings.ToUpper(strings.TrimSpace(l.SKU))
+			requestedQtyMap[cleanSKU] += l.Quantity
 			var unitPrice float64
 			var orderedQty int
 			var itemName string
@@ -491,8 +496,8 @@ func (u *salesReturnUsecase) Update(ctx context.Context, id uint, in UpdateRetur
 
 				returnedSoFar := returnedMap[cleanSKU]
 				returnable := orderedQty - returnedSoFar
-				if l.Quantity > returnable {
-					return appErrors.NewAppError("RETURN_QTY_EXCEEDS", fmt.Sprintf("Return quantity %d for %s exceeds available returnable quantity (%d)", l.Quantity, l.SKU, returnable), 400)
+				if requestedQtyMap[cleanSKU] > returnable {
+					return appErrors.NewAppError("RETURN_QTY_EXCEEDS", fmt.Sprintf("Return quantity %d for %s exceeds available returnable quantity (%d)", requestedQtyMap[cleanSKU], l.SKU, returnable), 400)
 				}
 			} else {
 				skuEntity, err := u.skuRepo.FindBySKU(txCtx, cleanSKU)
@@ -611,18 +616,29 @@ func (u *salesReturnUsecase) Approve(ctx context.Context, id uint, approver stri
 			return appErrors.NewAppError("RETURN_INVALID_TRANSITION", fmt.Sprintf("Cannot transition return from %s to APPROVED", ret.Status), 400)
 		}
 
-		// Re-check returnable capacity upon approval
+		// Re-check returnable capacity upon approval (under order row lock)
 		if ret.OrderID != nil && *ret.OrderID > 0 {
+			if _, err := u.orderRepo.FindByIDForUpdate(txCtx, *ret.OrderID); err != nil {
+				return err
+			}
 			returnedMap, err := u.returnRepo.CountReturnedQtyByOrderAndSKU(txCtx, *ret.OrderID, ret.ID)
 			if err != nil {
 				return err
 			}
+			requestedQtyMap := make(map[string]int)
+			orderedQtyMap := make(map[string]int)
 			for _, l := range ret.Lines {
 				cleanSKU := strings.ToUpper(strings.TrimSpace(l.SKU))
+				requestedQtyMap[cleanSKU] += l.Quantity
+				if l.OrderedQty > orderedQtyMap[cleanSKU] {
+					orderedQtyMap[cleanSKU] = l.OrderedQty
+				}
+			}
+			for cleanSKU, reqQty := range requestedQtyMap {
 				returnedSoFar := returnedMap[cleanSKU]
-				returnable := l.OrderedQty - returnedSoFar
-				if l.Quantity > returnable {
-					return appErrors.NewAppError("RETURN_QTY_EXCEEDS", fmt.Sprintf("Return quantity %d for %s exceeds available returnable quantity (%d)", l.Quantity, l.SKU, returnable), 400)
+				returnable := orderedQtyMap[cleanSKU] - returnedSoFar
+				if reqQty > returnable {
+					return appErrors.NewAppError("RETURN_QTY_EXCEEDS", fmt.Sprintf("Return quantity %d for %s exceeds available returnable quantity (%d)", reqQty, cleanSKU, returnable), 400)
 				}
 			}
 		}
@@ -760,7 +776,10 @@ func (u *salesReturnUsecase) Complete(ctx context.Context, id uint, in CompleteR
 						if cErr == nil && compSKU != nil {
 							compQty := fi.Qty * line.Quantity
 							if line.Restock {
-								stk, _ := u.stockRepo.GetBySKUIDForUpdate(txCtx, compSKU.ID, ret.WarehouseID)
+								stk, err := u.stockRepo.GetBySKUIDForUpdate(txCtx, compSKU.ID, ret.WarehouseID)
+								if err != nil {
+									return err
+								}
 								beforeQty := 0
 								if stk != nil {
 									beforeQty = stk.Quantity
@@ -769,7 +788,7 @@ func (u *salesReturnUsecase) Complete(ctx context.Context, id uint, in CompleteR
 								if err != nil {
 									return err
 								}
-								_ = u.stockRepo.CreateMovement(txCtx, &domainStock.StockMovement{
+								if err := u.stockRepo.CreateMovement(txCtx, &domainStock.StockMovement{
 									SKUID:         compSKU.ID,
 									SKUCode:       compSKU.SKU,
 									WarehouseID:   ret.WarehouseID,
@@ -780,7 +799,9 @@ func (u *salesReturnUsecase) Complete(ctx context.Context, id uint, in CompleteR
 									ReferenceType: "return",
 									ReferenceID:   ret.ReturnNo,
 									Note:          fmt.Sprintf("รับคืนชุดสินค้า %s เข้าคลัง (สภาพ: %s)", cleanSKU, line.Condition),
-								})
+								}); err != nil {
+									return err
+								}
 								if compSKU.CostPrice > 0 {
 									totalReturnCost += compSKU.CostPrice * float64(compQty)
 								}
@@ -807,7 +828,7 @@ func (u *salesReturnUsecase) Complete(ctx context.Context, id uint, in CompleteR
 					return err
 				}
 
-				_ = u.stockRepo.CreateMovement(txCtx, &domainStock.StockMovement{
+				if err := u.stockRepo.CreateMovement(txCtx, &domainStock.StockMovement{
 					SKUID:         skuEntity.ID,
 					SKUCode:       skuEntity.SKU,
 					WarehouseID:   ret.WarehouseID,
@@ -818,19 +839,24 @@ func (u *salesReturnUsecase) Complete(ctx context.Context, id uint, in CompleteR
 					ReferenceType: "return",
 					ReferenceID:   ret.ReturnNo,
 					Note:          fmt.Sprintf("รับคืนสินค้าเข้าคลัง (Restock: %s)", line.Condition),
-				})
+				}); err != nil {
+					return err
+				}
 
 				if skuEntity.CostPrice > 0 {
 					totalReturnCost += skuEntity.CostPrice * float64(line.Quantity)
 				}
 			} else {
 				// Record non-restock inbound audit movement
-				stk, _ := u.stockRepo.GetBySKUID(txCtx, skuEntity.ID, ret.WarehouseID)
+				stk, err := u.stockRepo.GetBySKUID(txCtx, skuEntity.ID, ret.WarehouseID)
+				if err != nil {
+					return err
+				}
 				currQty := 0
 				if stk != nil {
 					currQty = stk.Quantity
 				}
-				_ = u.stockRepo.CreateMovement(txCtx, &domainStock.StockMovement{
+				if err := u.stockRepo.CreateMovement(txCtx, &domainStock.StockMovement{
 					SKUID:         skuEntity.ID,
 					SKUCode:       skuEntity.SKU,
 					WarehouseID:   ret.WarehouseID,
@@ -841,7 +867,9 @@ func (u *salesReturnUsecase) Complete(ctx context.Context, id uint, in CompleteR
 					ReferenceType: "return_damaged",
 					ReferenceID:   ret.ReturnNo,
 					Note:          fmt.Sprintf("รับคืนสินค้าไม่นำกลับเข้าขาย (สภาพ: %s, จำนวน: %d)", line.Condition, line.Quantity),
-				})
+				}); err != nil {
+					return err
+				}
 			}
 		}
 
@@ -863,7 +891,7 @@ func (u *salesReturnUsecase) Complete(ctx context.Context, id uint, in CompleteR
 		if u.financeUC != nil {
 			// Journal 1: Inventory Restock / COGS Reduction (Dr 1300 Inventory / Cr 5000 COGS)
 			if totalReturnCost > 0 {
-				_, _ = u.financeUC.PostJournal(txCtx, usecaseFinance.PostingRequest{
+				if _, err := u.financeUC.PostJournal(txCtx, usecaseFinance.PostingRequest{
 					SourceType:  "sales_return_stock",
 					SourceID:    ret.ID,
 					SourceRef:   ret.ReturnNo,
@@ -880,12 +908,14 @@ func (u *salesReturnUsecase) Complete(ctx context.Context, id uint, in CompleteR
 							Credit:      totalReturnCost,
 						},
 					},
-				})
+				}); err != nil {
+					return err
+				}
 			}
 
 			// Journal 2: Sales Return / AR or Cash Reduction (Dr 5100 Sales Return / Cr 1200 AR)
 			if ret.NetAmount > 0 {
-				_, _ = u.financeUC.PostJournal(txCtx, usecaseFinance.PostingRequest{
+				if _, err := u.financeUC.PostJournal(txCtx, usecaseFinance.PostingRequest{
 					SourceType:  "sales_return",
 					SourceID:    ret.ID,
 					SourceRef:   ret.ReturnNo,
@@ -904,7 +934,9 @@ func (u *salesReturnUsecase) Complete(ctx context.Context, id uint, in CompleteR
 							Channel:     ret.Channel,
 						},
 					},
-				})
+				}); err != nil {
+					return err
+				}
 			}
 		}
 

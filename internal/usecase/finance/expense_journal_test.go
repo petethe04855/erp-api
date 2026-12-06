@@ -53,7 +53,7 @@ func TestUpdateExpense_AmountChange_ReversesAndReposts(t *testing.T) {
 	uc := NewFinanceUsecase(repo, nil)
 
 	orig := postedExpenseJournal(100, 500)
-	repo.On("GetExpenseByID", ctx, uint(7)).Return(activeExpense(500), nil)
+	repo.On("GetExpenseByIDForUpdate", ctx, uint(7)).Return(activeExpense(500), nil)
 	repo.On("UpdateExpense", ctx, mock.Anything).Return(nil)
 	repo.On("FindJournalEntriesByRef", ctx, "EXP-2026-0001").Return([]domainFinance.JournalEntry{orig}, nil)
 	repo.On("FindJournalEntryBySource", ctx, sourceExpenseReversal, uint(100)).Return(nil, appErrors.ErrNotFound)
@@ -94,7 +94,7 @@ func TestUpdateExpense_TextOnlyChange_DoesNotTouchJournal(t *testing.T) {
 	repo := new(mockFinanceRepo)
 	uc := NewFinanceUsecase(repo, nil)
 
-	repo.On("GetExpenseByID", ctx, uint(7)).Return(activeExpense(500), nil)
+	repo.On("GetExpenseByIDForUpdate", ctx, uint(7)).Return(activeExpense(500), nil)
 	repo.On("UpdateExpense", ctx, mock.Anything).Return(nil)
 
 	_, err := uc.UpdateExpense(ctx, 7, UpdateExpenseInput{Amount: 500, Description: "new note"})
@@ -110,7 +110,7 @@ func TestUpdateExpense_RejectsVoided(t *testing.T) {
 
 	voided := activeExpense(500)
 	voided.Status = domainFinance.ExpenseStatusVoided
-	repo.On("GetExpenseByID", ctx, uint(7)).Return(voided, nil)
+	repo.On("GetExpenseByIDForUpdate", ctx, uint(7)).Return(voided, nil)
 
 	_, err := uc.UpdateExpense(ctx, 7, UpdateExpenseInput{Amount: 300})
 	assert.Error(t, err)
@@ -135,7 +135,7 @@ func TestVoidExpense_ReversesLatestActiveEntry(t *testing.T) {
 	revision.SourceID = 101
 	revision.Code = "JE-2026/11/02-0002"
 
-	repo.On("GetExpenseByID", ctx, uint(7)).Return(activeExpense(300), nil)
+	repo.On("GetExpenseByIDForUpdate", ctx, uint(7)).Return(activeExpense(300), nil)
 	repo.On("FindJournalEntriesByRef", ctx, "EXP-2026-0001").Return([]domainFinance.JournalEntry{orig, rev, revision}, nil)
 	repo.On("FindJournalEntryBySource", ctx, sourceExpenseReversal, uint(102)).Return(nil, appErrors.ErrNotFound)
 
@@ -174,7 +174,7 @@ func TestVoidExpense_AlreadyVoided(t *testing.T) {
 
 	voided := activeExpense(500)
 	voided.Status = domainFinance.ExpenseStatusVoided
-	repo.On("GetExpenseByID", ctx, uint(7)).Return(voided, nil)
+	repo.On("GetExpenseByIDForUpdate", ctx, uint(7)).Return(voided, nil)
 
 	_, err := uc.VoidExpense(ctx, 7, "owner@chawy.test", "")
 	assert.Error(t, err)

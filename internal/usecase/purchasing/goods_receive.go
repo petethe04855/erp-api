@@ -187,6 +187,9 @@ func (u *purchasingUsecase) CreateGoodsReceive(ctx context.Context, in CreateGoo
 			if lockedPO.Status == domainPurchasing.StatusReceived {
 				return errors.New("Purchase order has already been received")
 			}
+			if lockedPO.Status == domainPurchasing.StatusCancelled {
+				return errors.New("Purchase order has been cancelled")
+			}
 
 			poIDPtr = &lockedPO.ID
 			supplierName = lockedPO.SupplierName
@@ -442,6 +445,10 @@ func (u *purchasingUsecase) CreateGoodsReceive(ctx context.Context, in CreateGoo
 
 // CreateGoodsIssue deducts stock for a manual issue and records the movement.
 func (u *purchasingUsecase) CreateGoodsIssue(ctx context.Context, in CreateGoodsIssueInput) (*domainStock.StockMovement, error) {
+	if in.Qty <= 0 {
+		return nil, appErrors.NewAppError("INVALID_QUANTITY", "Quantity must be greater than 0", 400)
+	}
+
 	skuCode := strings.ToUpper(strings.TrimSpace(in.SKU))
 	s, err := u.findSKUByCode(ctx, skuCode)
 	if err != nil {
@@ -456,7 +463,7 @@ func (u *purchasingUsecase) CreateGoodsIssue(ctx context.Context, in CreateGoods
 		refType = "MANUAL_ISSUE"
 	}
 
-	var movement *domainStock.StockMovement
+	var lastMovement *domainStock.StockMovement
 
 	run := func(txCtx context.Context) error {
 		stk, err := u.stockRepo.GetBySKUIDForUpdate(txCtx, s.ID, 1)
@@ -473,33 +480,83 @@ func (u *purchasingUsecase) CreateGoodsIssue(ctx context.Context, in CreateGoods
 			return fmt.Errorf("insufficient available stock (allocated for reservations): available %d, required %d", stk.AvailableQty, in.Qty)
 		}
 
+		lots, err := u.stockRepo.GetAvailableLotsForUpdate(txCtx, s.ID, 1)
+		if err != nil {
+			return err
+		}
+
 		beforeQty := stk.Quantity
 		updatedStk, err := u.stockRepo.UpdateQuantity(txCtx, s.ID, 1, -in.Qty)
 		if err != nil {
 			return err
 		}
 
-		movement = &domainStock.StockMovement{
-			SKUID:         s.ID,
-			SKUCode:       s.SKU,
-			WarehouseID:   1,
-			Type:          domainStock.MovementOut,
-			Quantity:      in.Qty,
-			BeforeQty:     beforeQty,
-			AfterQty:      updatedStk.Quantity,
-			ReferenceType: refType,
-			ReferenceID:   in.OrderRef,
-			Note:          in.Reason,
-			CreatedAt:     time.Now(),
+		needed := in.Qty
+		currentStockQty := beforeQty
+		for _, lot := range lots {
+			if needed <= 0 {
+				break
+			}
+			lotAvail := lot.Quantity - lot.ReservedQty
+			if lotAvail <= 0 {
+				continue
+			}
+			deductQty := lotAvail
+			if deductQty > needed {
+				deductQty = needed
+			}
+			if _, err := u.stockRepo.DeductLotQuantity(txCtx, lot.ID, deductQty); err != nil {
+				return err
+			}
+			m := &domainStock.StockMovement{
+				SKUID:         s.ID,
+				SKUCode:       s.SKU,
+				WarehouseID:   1,
+				StockLotID:    &lot.ID,
+				Type:          domainStock.MovementOut,
+				Quantity:      deductQty,
+				BeforeQty:     currentStockQty,
+				AfterQty:      currentStockQty - deductQty,
+				ReferenceType: refType,
+				ReferenceID:   in.OrderRef,
+				Note:          in.Reason,
+				CreatedAt:     time.Now(),
+			}
+			if err := u.stockRepo.CreateMovement(txCtx, m); err != nil {
+				return err
+			}
+			lastMovement = m
+			currentStockQty -= deductQty
+			needed -= deductQty
 		}
-		return u.stockRepo.CreateMovement(txCtx, movement)
+
+		if needed > 0 {
+			m := &domainStock.StockMovement{
+				SKUID:         s.ID,
+				SKUCode:       s.SKU,
+				WarehouseID:   1,
+				Type:          domainStock.MovementOut,
+				Quantity:      needed,
+				BeforeQty:     currentStockQty,
+				AfterQty:      updatedStk.Quantity,
+				ReferenceType: refType,
+				ReferenceID:   in.OrderRef,
+				Note:          in.Reason,
+				CreatedAt:     time.Now(),
+			}
+			if err := u.stockRepo.CreateMovement(txCtx, m); err != nil {
+				return err
+			}
+			lastMovement = m
+		}
+		return nil
 	}
 
 	if err := u.withTx(ctx, run); err != nil {
 		return nil, err
 	}
 
-	return movement, nil
+	return lastMovement, nil
 }
 
 // findSKUByCode resolves a SKU code case-insensitively (and ignoring

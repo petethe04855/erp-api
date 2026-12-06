@@ -3,6 +3,7 @@ package invoice
 import (
 	"context"
 	"fmt"
+	"math"
 	"strconv"
 	"time"
 
@@ -112,44 +113,63 @@ func (u *invoiceUsecase) GetInvoiceDetailForPDF(ctx context.Context, id uint) (*
 }
 
 func (u *invoiceUsecase) CreateFromOrder(ctx context.Context, in CreateInvoiceFromOrderInput) (*domainInvoice.Invoice, error) {
-	orderItem, err := u.orderRepo.FindByID(ctx, in.OrderID)
-	if err != nil {
-		return nil, err
-	}
-	if orderItem == nil {
-		return nil, appErrors.ErrNotFound
-	}
-
-	// Idempotency: If an invoice already exists for this order, return it
-	existing, err := u.invRepo.FindByOrderID(ctx, orderItem.ID)
-	if err == nil && existing != nil {
-		return existing, nil
-	}
-
-	invNo := fmt.Sprintf("INV-%s-%04d", time.Now().Format("2006/01/02"), time.Now().UnixNano()%10000)
-	if u.seqUsecase != nil {
-		if genNo, err := u.seqUsecase.Generate(ctx, string(domainSeq.TypeInvoice), nil); err == nil && genNo != "" {
-			invNo = genNo
+	var created *domainInvoice.Invoice
+	run := func(txCtx context.Context) error {
+		orderItem, err := u.orderRepo.FindByIDForUpdate(txCtx, in.OrderID)
+		if err != nil {
+			return err
 		}
-	}
-	dueDate := time.Now().AddDate(0, 0, 30)
+		if orderItem == nil {
+			return appErrors.ErrNotFound
+		}
 
-	inv := &domainInvoice.Invoice{
-		InvoiceNo:    invNo,
-		OrderID:      &orderItem.ID,
-		OrderNo:      orderItem.OrderNo,
-		CustomerID:   orderItem.CustomerID,
-		CustomerName: orderItem.CustomerName,
-		Amount:       orderItem.TotalAmount,
-		PaidAmount:   0,
-		Status:       domainInvoice.StatusUnpaid,
-		DueDate:      &dueDate,
+		// Idempotency: If an invoice already exists for this order, return it
+		existing, err := u.invRepo.FindByOrderID(txCtx, orderItem.ID)
+		if err != nil {
+			return err
+		}
+		if existing != nil {
+			created = existing
+			return nil
+		}
+
+		invNo := fmt.Sprintf("INV-%s-%04d", time.Now().Format("2006/01/02"), time.Now().UnixNano()%10000)
+		if u.seqUsecase != nil {
+			if genNo, err := u.seqUsecase.Generate(txCtx, string(domainSeq.TypeInvoice), nil); err == nil && genNo != "" {
+				invNo = genNo
+			}
+		}
+		dueDate := time.Now().AddDate(0, 0, 30)
+
+		inv := &domainInvoice.Invoice{
+			InvoiceNo:    invNo,
+			OrderID:      &orderItem.ID,
+			OrderNo:      orderItem.OrderNo,
+			CustomerID:   orderItem.CustomerID,
+			CustomerName: orderItem.CustomerName,
+			Amount:       orderItem.TotalAmount,
+			PaidAmount:   0,
+			Status:       domainInvoice.StatusUnpaid,
+			DueDate:      &dueDate,
+		}
+
+		if err := u.invRepo.Create(txCtx, inv); err != nil {
+			return err
+		}
+		created = inv
+		return nil
 	}
 
-	if err := u.invRepo.Create(ctx, inv); err != nil {
+	if u.txMgr != nil {
+		if err := u.txMgr.Transaction(ctx, run); err != nil {
+			return nil, err
+		}
+		return created, nil
+	}
+	if err := run(ctx); err != nil {
 		return nil, err
 	}
-	return inv, nil
+	return created, nil
 }
 
 // CreateFromSalesOrderRef creates (or returns) the invoice for a sales order
@@ -232,15 +252,15 @@ func (u *invoiceUsecase) MarkAsPaid(ctx context.Context, in MarkPaidInput) (*dom
 		payAmount := in.Amount
 		if payAmount == 0 {
 			// If no amount was specified (0), pay the remaining unpaid balance in full
-			remaining := inv.Amount - inv.PaidAmount
+			remaining := math.Round((inv.Amount-inv.PaidAmount)*100) / 100
 			if remaining <= 0 {
-				remaining = inv.Amount
+				return appErrors.NewAppError("ALREADY_PAID", "Invoice has no remaining unpaid balance", 400)
 			}
 			payAmount = remaining
 		}
 
-		newPaidTotal := inv.PaidAmount + payAmount
-		if newPaidTotal >= inv.Amount {
+		newPaidTotal := math.Round((inv.PaidAmount+payAmount)*100) / 100
+		if newPaidTotal >= inv.Amount-0.005 {
 			inv.Status = domainInvoice.StatusPaid
 			inv.PaidAmount = inv.Amount
 			now := time.Now()

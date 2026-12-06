@@ -535,22 +535,22 @@ func (h *ShopeeHandler) GetDashboard(c *fiber.Ctx) error {
 
 	fromParts := strings.Split(fromMonthStr, "-")
 	toParts := strings.Split(toMonthStr, "-")
-
-	fromY, _ := strconv.Atoi(fromParts[0])
-	fromM, _ := strconv.Atoi(fromParts[1])
-	toY, _ := strconv.Atoi(toParts[0])
-	toM, _ := strconv.Atoi(toParts[1])
-
-	if fromY == 0 || fromM == 0 {
-		fromY, fromM = now.Year(), 1
-	}
-	if toY == 0 || toM == 0 {
-		toY, toM = now.Year(), int(now.Month())
+	if len(fromParts) != 2 || len(toParts) != 2 {
+		return response.BadRequest(c, "Invalid month format; expected YYYY-MM")
 	}
 
-	res, err := h.dashboardUsecase.GetDashboardAnalytics(c.Context(), fromY, fromM, toY, toM)
+	fromY, err1 := strconv.Atoi(fromParts[0])
+	fromM, err2 := strconv.Atoi(fromParts[1])
+	toY, err3 := strconv.Atoi(toParts[0])
+	toM, err4 := strconv.Atoi(toParts[1])
+	if err1 != nil || err2 != nil || err3 != nil || err4 != nil ||
+		fromY < 1900 || toY < 1900 || fromM < 1 || fromM > 12 || toM < 1 || toM > 12 {
+		return response.BadRequest(c, "Invalid month range; expected YYYY-MM with month 01-12")
+	}
+
+	res, err := h.dashboardUsecase.GetDashboardAnalytics(c.UserContext(), fromY, fromM, toY, toM)
 	if err != nil {
-		return response.InternalServerError(c, err.Error())
+		return response.InternalServerError(c, "Failed to load Shopee dashboard analytics")
 	}
 
 	return response.OK(c, toShopeeDashboardResponse(res))

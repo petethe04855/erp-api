@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -43,7 +44,7 @@ func (r *CatalogRepository) Count(ctx context.Context, q domainCatalog.ProductQu
 func (r *CatalogRepository) Search(ctx context.Context, q domainCatalog.ProductQuery) ([]domainSKU.SKU, error) {
 	var skus []domainSKU.SKU
 	query := r.productListQuery(ctx, q)
-	if err := query.Offset((q.Page - 1) * q.Limit).Limit(q.Limit).Order("id DESC").Find(&skus).Error; err != nil {
+	if err := query.Offset(calcOffset(q.Page, q.Limit)).Limit(q.Limit).Order("id DESC").Find(&skus).Error; err != nil {
 		return nil, err
 	}
 	return skus, nil
@@ -53,15 +54,15 @@ func (r *CatalogRepository) Search(ctx context.Context, q domainCatalog.ProductQ
 func (r *CatalogRepository) productListQuery(ctx context.Context, q domainCatalog.ProductQuery) *gorm.DB {
 	db := pkgDatabase.GetDBFromContext(ctx, r.db).Model(&domainSKU.SKU{})
 	if q.Search != "" {
-		s := "%" + q.Search + "%"
-		db = db.Where("sku ILIKE ? OR name ILIKE ? OR barcode ILIKE ?", s, s, s)
+		s := likePattern(q.Search)
+		db = db.Where("sku ILIKE ? ESCAPE '\\' OR name ILIKE ? ESCAPE '\\' OR barcode ILIKE ? ESCAPE '\\'", s, s, s)
 	}
 	// Filter by type / category (e.g. 'Finished Product', 'Raw Material', 'Bundle')
 	if q.ProdType != "" && !strings.EqualFold(q.ProdType, "all") {
 		if strings.EqualFold(q.ProdType, "bundle") {
 			db = db.Where("is_bundle = true")
 		} else {
-			db = db.Where("(category ILIKE ? OR (? = 'Finished Product' AND (category IS NULL OR category = '')))", q.ProdType, q.ProdType)
+			db = db.Where("(category ILIKE ? ESCAPE '\\' OR (? = 'Finished Product' AND (category IS NULL OR category = '')))", escapeLike(q.ProdType), q.ProdType)
 		}
 	}
 	// Filter by isBundle explicitly (F2)
@@ -110,20 +111,33 @@ func (r *CatalogRepository) FindByID(ctx context.Context, id uint) (*domainSKU.S
 func (r *CatalogRepository) ExistsUpperExcluding(ctx context.Context, code string, id uint) (bool, error) {
 	var dup domainSKU.SKU
 	err := r.exec(ctx).Where("UPPER(sku) = ? AND id != ?", code, id).First(&dup).Error
-	// The original handler treated any lookup error as "still unique" and
-	// continued; only a successful fetch meant the code was taken.
-	return err == nil, nil
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }
 
 func (r *CatalogRepository) ExistsUpper(ctx context.Context, code string) (bool, error) {
 	var s domainSKU.SKU
 	err := r.exec(ctx).Where("UPPER(sku) = ?", code).First(&s).Error
-	return err == nil, nil
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }
 
 func (r *CatalogRepository) StockBySKUID(ctx context.Context, skuID uint) (*domainStock.Stock, error) {
 	var stk domainStock.Stock
-	_ = r.exec(ctx).Where("sku_id = ?", skuID).First(&stk).Error
+	err := r.exec(ctx).Where("sku_id = ?", skuID).First(&stk).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
 	return &stk, nil
 }
 
@@ -143,11 +157,13 @@ func (r *CatalogRepository) SumStocks(ctx context.Context, skuIDs []uint) ([]dom
 
 func (r *CatalogRepository) SumUsed(ctx context.Context, skuIDs []uint, codes []string) ([]domainCatalog.UsedSumRow, error) {
 	var sums []domainCatalog.UsedSumRow
-	_ = r.exec(ctx).Model(&domainStock.StockMovement{}).
+	if err := r.exec(ctx).Model(&domainStock.StockMovement{}).
 		Select("COALESCE(sku_id, 0) AS sku_id, UPPER(TRIM(sku_code)) AS sku_code, COALESCE(SUM(quantity), 0) AS qty").
 		Where("(sku_id IN ? OR UPPER(TRIM(sku_code)) IN ?) AND type = ?", skuIDs, codes, domainStock.MovementOut).
 		Group("sku_id, UPPER(TRIM(sku_code))").
-		Scan(&sums).Error
+		Scan(&sums).Error; err != nil {
+		return nil, err
+	}
 	return sums, nil
 }
 
@@ -163,7 +179,9 @@ func (r *CatalogRepository) TikTokMappings(ctx context.Context, erpCodes []strin
 
 func (r *CatalogRepository) TikTokMappingsFor(ctx context.Context, erpCode string) ([]domainTikTok.SKUMapping, error) {
 	var mappings []domainTikTok.SKUMapping
-	_ = r.exec(ctx).Where("UPPER(TRIM(erp_sku)) = ?", erpCode).Find(&mappings).Error
+	if err := r.exec(ctx).Where("UPPER(TRIM(erp_sku)) = ?", erpCode).Find(&mappings).Error; err != nil {
+		return nil, err
+	}
 	return mappings, nil
 }
 
@@ -182,33 +200,41 @@ func (r *CatalogRepository) TikTokPending(ctx context.Context, codes []string) (
 
 func (r *CatalogRepository) TikTokPendingFor(ctx context.Context, codes []string) (int64, error) {
 	var reserved int64
-	_ = r.exec(ctx).Model(&domainTikTok.TiktokOrderItem{}).
+	if err := r.exec(ctx).Model(&domainTikTok.TiktokOrderItem{}).
 		Joins("JOIN tiktok_orders ON tiktok_orders.id = tiktok_order_items.order_id").
 		Where("UPPER(TRIM(tiktok_order_items.sku)) IN ? AND tiktok_orders.stock_deducted = false AND UPPER(tiktok_orders.status) NOT IN ('CANCELLED', 'CANCELED', 'COMPLETED', 'DELIVERED', 'SHIPPED')", codes).
 		Select("COALESCE(SUM(tiktok_order_items.qty), 0)").
-		Scan(&reserved).Error
+		Scan(&reserved).Error; err != nil {
+		return 0, err
+	}
 	return reserved, nil
 }
 
 func (r *CatalogRepository) BundleItems(ctx context.Context, bundleSKUs []string) ([]domainBundle.BundleItem, error) {
 	var items []domainBundle.BundleItem
-	_ = r.exec(ctx).Where("bundle_sku IN ?", bundleSKUs).Find(&items).Error
+	if err := r.exec(ctx).Where("bundle_sku IN ?", bundleSKUs).Find(&items).Error; err != nil {
+		return nil, err
+	}
 	return items, nil
 }
 
 func (r *CatalogRepository) BundleItemsFor(ctx context.Context, bundleSKU string) ([]domainBundle.BundleItem, error) {
 	var items []domainBundle.BundleItem
-	_ = r.exec(ctx).Where("bundle_sku = ?", bundleSKU).Find(&items).Error
+	if err := r.exec(ctx).Where("bundle_sku = ?", bundleSKU).Find(&items).Error; err != nil {
+		return nil, err
+	}
 	return items, nil
 }
 
 func (r *CatalogRepository) ComponentAvailability(ctx context.Context, codes []string) ([]domainCatalog.StockCodeRow, error) {
 	var rows []domainCatalog.StockCodeRow
-	_ = r.exec(ctx).Model(&domainStock.Stock{}).
+	if err := r.exec(ctx).Model(&domainStock.Stock{}).
 		Select("UPPER(TRIM(sku_code)) AS sku_code, COALESCE(SUM(available_qty), 0) AS available_qty").
 		Where("UPPER(TRIM(sku_code)) IN ?", codes).
 		Group("UPPER(TRIM(sku_code))").
-		Scan(&rows).Error
+		Scan(&rows).Error; err != nil {
+		return nil, err
+	}
 	return rows, nil
 }
 
@@ -216,22 +242,28 @@ func (r *CatalogRepository) ComponentAvailabilityFor(ctx context.Context, code s
 	var row struct {
 		AvailableQty int `gorm:"column:available_qty"`
 	}
-	_ = r.exec(ctx).Model(&domainStock.Stock{}).
+	if err := r.exec(ctx).Model(&domainStock.Stock{}).
 		Select("COALESCE(SUM(available_qty), 0) AS available_qty").
 		Where("UPPER(TRIM(sku_code)) = ?", code).
-		Scan(&row).Error
+		Scan(&row).Error; err != nil {
+		return 0, err
+	}
 	return row.AvailableQty, nil
 }
 
 func (r *CatalogRepository) AccessoriesForAll(ctx context.Context, skus []string) ([]domainSKU.SKUAccessory, error) {
 	var items []domainSKU.SKUAccessory
-	_ = r.exec(ctx).Where("sku IN ?", skus).Find(&items).Error
+	if err := r.exec(ctx).Where("sku IN ?", skus).Find(&items).Error; err != nil {
+		return nil, err
+	}
 	return items, nil
 }
 
 func (r *CatalogRepository) AccessoriesForSKU(ctx context.Context, sku string) ([]domainSKU.SKUAccessory, error) {
 	var items []domainSKU.SKUAccessory
-	_ = r.exec(ctx).Where("sku = ?", sku).Find(&items).Error
+	if err := r.exec(ctx).Where("sku = ?", sku).Find(&items).Error; err != nil {
+		return nil, err
+	}
 	return items, nil
 }
 
@@ -247,10 +279,12 @@ func (r *CatalogRepository) AccessoriesByUpperSKU(ctx context.Context, sku strin
 
 func (r *CatalogRepository) UsedQtyFor(ctx context.Context, skuID uint, skuUpper string) (int64, error) {
 	var usedQty int64
-	_ = r.exec(ctx).Model(&domainStock.StockMovement{}).
+	if err := r.exec(ctx).Model(&domainStock.StockMovement{}).
 		Where("(sku_id = ? OR UPPER(TRIM(sku_code)) = ?) AND type = ?", skuID, skuUpper, domainStock.MovementOut).
 		Select("COALESCE(SUM(quantity), 0)").
-		Scan(&usedQty).Error
+		Scan(&usedQty).Error; err != nil {
+		return 0, err
+	}
 	return usedQty, nil
 }
 
@@ -268,12 +302,10 @@ func (r *CatalogRepository) ResolveUpperTrim(ctx context.Context, codes []string
 
 func (r *CatalogRepository) FindActiveFormulas(ctx context.Context, codes []string) ([]domainFormula.InventoryFormula, error) {
 	var formulas []domainFormula.InventoryFormula
-	// Mirrors the original swallow-the-error behaviour: formula lookup failure
-	// simply skips the formula fallback.
 	if err := r.exec(ctx).
 		Where("UPPER(TRIM(code)) IN ? AND is_active = ?", codes, true).
 		Find(&formulas).Error; err != nil {
-		return nil, nil
+		return nil, err
 	}
 	return formulas, nil
 }
@@ -281,14 +313,22 @@ func (r *CatalogRepository) FindActiveFormulas(ctx context.Context, codes []stri
 func (r *CatalogRepository) AccessoryExists(ctx context.Context, accessorySKU string) (bool, error) {
 	var s domainSKU.SKU
 	err := r.exec(ctx).Where("UPPER(sku) = ?", accessorySKU).First(&s).Error
-	return err == nil, nil
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }
 
 func (r *CatalogRepository) AccessoryCycleExists(ctx context.Context, accessorySKU, sku string) (bool, error) {
 	var cycleCount int64
-	_ = r.exec(ctx).Model(&domainSKU.SKUAccessory{}).
+	if err := r.exec(ctx).Model(&domainSKU.SKUAccessory{}).
 		Where("UPPER(sku) = ? AND UPPER(accessory_sku) = ?", accessorySKU, sku).
-		Count(&cycleCount).Error
+		Count(&cycleCount).Error; err != nil {
+		return false, err
+	}
 	return cycleCount > 0, nil
 }
 

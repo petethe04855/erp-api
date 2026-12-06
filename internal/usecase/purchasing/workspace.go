@@ -7,6 +7,7 @@ import (
 	"time"
 
 	domainPurchasing "chawy-erp-api/internal/domain/purchasing"
+	domainSeq "chawy-erp-api/internal/domain/sequence"
 	domainStock "chawy-erp-api/internal/domain/stock"
 	appErrors "chawy-erp-api/pkg/errors"
 )
@@ -89,8 +90,15 @@ func (u *purchasingUsecase) CreatePurchaseOrder(ctx context.Context, in CreatePu
 		etaDate = time.Now().AddDate(0, 0, leadDays).Format("2006-01-02")
 	}
 
+	poNo := fmt.Sprintf("PO-%s-%04d", time.Now().Format("2006/01/02"), time.Now().Unix()%10000)
+	if u.seqUsecase != nil {
+		if genNo, err := u.seqUsecase.Generate(ctx, string(domainSeq.TypePurchaseOrder), nil); err == nil && genNo != "" {
+			poNo = genNo
+		}
+	}
+
 	po := &domainPurchasing.PurchaseOrder{
-		PONo:         fmt.Sprintf("PO-%s-%04d", time.Now().Format("2006/01/02"), time.Now().Unix()%10000),
+		PONo:         poNo,
 		SupplierID:   supplierID,
 		SupplierName: supplierName,
 		Status:       domainPurchasing.StatusPending,
@@ -151,20 +159,45 @@ func (u *purchasingUsecase) resolveSupplier(ctx context.Context, supplierID uint
 
 // UpdatePOStatus sets a purchase order's status.
 func (u *purchasingUsecase) UpdatePOStatus(ctx context.Context, id uint, status string) (*domainPurchasing.PurchaseOrder, error) {
-	po, err := u.purchasingRepo.FindPOByID(ctx, id)
+	targetStatus := domainPurchasing.POStatus(strings.ToUpper(strings.TrimSpace(status)))
+	switch targetStatus {
+	case domainPurchasing.StatusPending,
+		domainPurchasing.StatusApproved,
+		domainPurchasing.POStatus("PARTIALLY_RECEIVED"),
+		domainPurchasing.StatusReceived,
+		domainPurchasing.StatusCancelled:
+	default:
+		return nil, appErrors.NewAppError("INVALID_PO_STATUS", "Invalid purchase order status", 400)
+	}
+
+	var updated *domainPurchasing.PurchaseOrder
+	err := u.withTx(ctx, func(txCtx context.Context) error {
+		po, err := u.purchasingRepo.FindPOByIDForUpdate(txCtx, id)
+		if err != nil {
+			return err
+		}
+		if po == nil {
+			return appErrors.NewAppError("PO_NOT_FOUND", "Purchase order not found", 404)
+		}
+		if po.Status == domainPurchasing.StatusReceived && targetStatus != domainPurchasing.StatusReceived {
+			return appErrors.NewAppError("INVALID_PO_TRANSITION", "Cannot change status of a received purchase order", 400)
+		}
+		if po.Status == domainPurchasing.StatusCancelled && targetStatus != domainPurchasing.StatusCancelled {
+			return appErrors.NewAppError("INVALID_PO_TRANSITION", "Cannot change status of a cancelled purchase order", 400)
+		}
+
+		po.Status = targetStatus
+		po.UpdatedAt = time.Now()
+		if err := u.purchasingRepo.UpdatePO(txCtx, po); err != nil {
+			return appErrors.NewAppError("PO_UPDATE_FAILED", "Failed to update purchase order status", 500)
+		}
+		updated = po
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	if po == nil {
-		return nil, appErrors.NewAppError("PO_NOT_FOUND", "Purchase order not found", 404)
-	}
-
-	po.Status = domainPurchasing.POStatus(strings.ToUpper(status))
-	po.UpdatedAt = time.Now()
-	if err := u.purchasingRepo.UpdatePO(ctx, po); err != nil {
-		return nil, appErrors.NewAppError("PO_UPDATE_FAILED", "Failed to update purchase order status", 500)
-	}
-	return po, nil
+	return updated, nil
 }
 
 // ListGoodsReceives returns the workspace goods-receive list.

@@ -3,7 +3,9 @@ package mailer
 import (
 	"crypto/tls"
 	"fmt"
+	"html"
 	"log"
+	"mime"
 	"net"
 	"net/smtp"
 	"strings"
@@ -112,10 +114,10 @@ func (m *smtpMailer) SendUserCredentials(recipientEmail, recipientName, generate
   </div>
 </body>
 </html>`,
-		displayName,
-		recipientEmail,
-		roleName,
-		generatedPassword,
+		html.EscapeString(displayName),
+		html.EscapeString(recipientEmail),
+		html.EscapeString(roleName),
+		html.EscapeString(generatedPassword),
 		time.Now().Year(),
 	)
 
@@ -131,17 +133,18 @@ func (m *smtpMailer) SendNotification(recipientEmail, subject, htmlBody string) 
 	return m.send(recipientEmail, subject, htmlBody)
 }
 
-func (m *smtpMailer) send(recipientEmail, subject, htmlBody string) error {
-	headers := make(map[string]string)
-	headers["From"] = m.from
-	headers["To"] = recipientEmail
-	headers["Subject"] = "=?UTF-8?B?" + fmt.Sprintf("%s", subject) + "?="
-	headers["MIME-Version"] = "1.0"
-	headers["Content-Type"] = "text/html; charset=UTF-8"
+func containsHeaderNewline(s string) bool {
+	return strings.ContainsAny(s, "\r\n")
+}
 
-	// RFC 2047 Subject encoding
+func (m *smtpMailer) send(recipientEmail, subject, htmlBody string) error {
+	if containsHeaderNewline(m.from) || containsHeaderNewline(recipientEmail) || containsHeaderNewline(subject) {
+		return fmt.Errorf("invalid SMTP header value: newline characters are not allowed")
+	}
+
+	encodedSubject := mime.QEncoding.Encode("utf-8", subject)
 	headerStr := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n",
-		m.from, recipientEmail, subject)
+		m.from, recipientEmail, encodedSubject)
 
 	msg := []byte(headerStr + htmlBody)
 	addr := net.JoinHostPort(m.host, m.port)
@@ -157,8 +160,10 @@ func (m *smtpMailer) send(recipientEmail, subject, htmlBody string) error {
 		tlsconfig := &tls.Config{
 			InsecureSkipVerify: false,
 			ServerName:         m.host,
+			MinVersion:         tls.VersionTLS12,
 		}
-		conn, err := tls.Dial("tcp", addr, tlsconfig)
+		dialer := &net.Dialer{Timeout: 15 * time.Second}
+		conn, err := tls.DialWithDialer(dialer, "tcp", addr, tlsconfig)
 		if err != nil {
 			return fmt.Errorf("failed to dial SMTP TLS: %w", err)
 		}
@@ -215,7 +220,7 @@ func (m *smtpMailer) send(recipientEmail, subject, htmlBody string) error {
 	defer c.Quit()
 
 	if ok, _ := c.Extension("STARTTLS"); ok {
-		config := &tls.Config{ServerName: m.host}
+		config := &tls.Config{ServerName: m.host, MinVersion: tls.VersionTLS12}
 		if err = c.StartTLS(config); err != nil {
 			return fmt.Errorf("SMTP StartTLS failed: %w", err)
 		}

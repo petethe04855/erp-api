@@ -3,6 +3,8 @@ package order
 import (
 	"context"
 	"fmt"
+	"math"
+	"sort"
 	"strings"
 	"time"
 
@@ -146,16 +148,8 @@ func (u *orderUsecase) Create(ctx context.Context, in CreateOrderInput) (*domain
 		return nil, appErrors.NewAppError("EMPTY_ORDER", "Order must contain at least one item", 400)
 	}
 
-	orderNo := fmt.Sprintf("SO-%s-%04d", time.Now().Format("2006/01/02"), time.Now().UnixNano()%10000)
-	if u.seqUsecase != nil {
-		if genNo, err := u.seqUsecase.Generate(ctx, string(domainSeq.TypeSalesOrder), nil); err == nil && genNo != "" {
-			orderNo = genNo
-		}
-	}
-
 	var totalAmount float64
 	var items []domainOrder.OrderItem
-
 
 	for _, itemInput := range in.Items {
 		if itemInput.Quantity <= 0 {
@@ -208,10 +202,19 @@ func (u *orderUsecase) Create(ctx context.Context, in CreateOrderInput) (*domain
 		})
 	}
 
+	orderNo := fmt.Sprintf("SO-%s-%04d", time.Now().Format("2006/01/02"), time.Now().UnixNano()%10000)
+	if u.seqUsecase != nil {
+		if genNo, err := u.seqUsecase.Generate(ctx, string(domainSeq.TypeSalesOrder), nil); err == nil && genNo != "" {
+			orderNo = genNo
+		}
+	}
+
 	// FULL-17: the VAT-inclusive total is finalized here, in the same place
 	// line subtotals are computed. Callers must not adjust it afterwards.
 	if in.VATIncluded {
-		totalAmount = totalAmount * 1.07
+		totalAmount = math.Round(totalAmount*1.07*100) / 100
+	} else {
+		totalAmount = math.Round(totalAmount*100) / 100
 	}
 
 	order := &domainOrder.Order{
@@ -338,7 +341,14 @@ func (u *orderUsecase) ShipOrder(ctx context.Context, id uint, warehouseID uint)
 		}
 		var toShip []ValidatedShipStock
 
-		for _, target := range aggMap {
+		shipKeys := make([]string, 0, len(aggMap))
+		for k := range aggMap {
+			shipKeys = append(shipKeys, k)
+		}
+		sort.Strings(shipKeys)
+
+		for _, k := range shipKeys {
+			target := aggMap[k]
 			skuEntity, err := u.skuRepo.FindBySKU(txCtx, target.SKUCode)
 			if err != nil || skuEntity == nil {
 				return appErrors.ErrSKUNotFound
@@ -387,7 +397,9 @@ func (u *orderUsecase) ShipOrder(ctx context.Context, id uint, warehouseID uint)
 				if relQty > vs.Stock.ReservedQty {
 					relQty = vs.Stock.ReservedQty
 				}
-				_, _ = u.stockRepo.ReleaseStock(txCtx, vs.SKU.ID, warehouseID, relQty)
+				if _, err := u.stockRepo.ReleaseStock(txCtx, vs.SKU.ID, warehouseID, relQty); err != nil {
+					return err
+				}
 			}
 
 			// FEFO Lot Allocation: deduct from earliest expiring lots
@@ -462,61 +474,67 @@ func (u *orderUsecase) ShipOrder(ctx context.Context, id uint, warehouseID uint)
 		// Auto-Post Journal Entry for Cost of Goods Sold (Dr. 5000 COGS / Cr. 1300 Inventory)
 		// when finance repo is available and total COGS is positive.
 		if u.financeRepo != nil && totalCOGS > 0 {
-			accCOGS, _ := u.financeRepo.GetAccountByCode(txCtx, "5000")
-			accInventory, _ := u.financeRepo.GetAccountByCode(txCtx, "1300")
-
-			var cogsAccountID uint
-			cogsAccountName := "ต้นทุนขาย (Cost of Goods Sold)"
-			if accCOGS != nil {
-				cogsAccountID = accCOGS.ID
+			accCOGS, err := u.financeRepo.GetAccountByCode(txCtx, "5000")
+			if err != nil {
+				return err
+			}
+			accInventory, err := u.financeRepo.GetAccountByCode(txCtx, "1300")
+			if err != nil {
+				return err
+			}
+			if accCOGS != nil && accInventory != nil {
+				cogsAccountID := accCOGS.ID
+				cogsAccountName := "ต้นทุนขาย (Cost of Goods Sold)"
 				if accCOGS.Name != "" {
 					cogsAccountName = accCOGS.Name
 				}
-			}
 
-			var invAccountID uint
-			invAccountName := "สินค้าคงเหลือ (Inventory)"
-			if accInventory != nil {
-				invAccountID = accInventory.ID
+				invAccountID := accInventory.ID
+				invAccountName := "สินค้าคงเหลือ (Inventory)"
 				if accInventory.Name != "" {
 					invAccountName = accInventory.Name
 				}
-			}
 
-			jeCode := fmt.Sprintf("JE-%s-%04d", time.Now().Format("2006/01/02"), time.Now().UnixNano()%10000)
-			journal := &domainFinance.JournalEntry{
-				Code:        jeCode,
-				Date:        time.Now().Format("2006-01-02"),
-				SourceType:  "sales_delivery",
-				SourceID:    orderItem.ID,
-				SourceRef:   orderItem.OrderNo,
-				Description: fmt.Sprintf("ต้นทุนขายจากการจัดส่งสินค้าคำสั่งซื้อ %s", orderItem.OrderNo),
-				Status:      domainFinance.JournalStatusPosted,
-				CreatedBy:   "System (ShipOrder)",
-				PostedAt:    time.Now().UTC(),
-				Lines: []domainFinance.JournalLine{
-					{
-						AccountID:   cogsAccountID,
-						AccountCode: "5000",
-						AccountName: cogsAccountName,
-						Debit:       totalCOGS,
-						Credit:      0,
-						Channel:     orderItem.Channel,
+				jeCode := fmt.Sprintf("JE-%s-%04d", time.Now().Format("2006/01/02"), time.Now().UnixNano()%10000)
+				journal := &domainFinance.JournalEntry{
+					Code:        jeCode,
+					Date:        time.Now().Format("2006-01-02"),
+					SourceType:  "sales_delivery",
+					SourceID:    orderItem.ID,
+					SourceRef:   orderItem.OrderNo,
+					Description: fmt.Sprintf("ต้นทุนขายจากการจัดส่งสินค้าคำสั่งซื้อ %s", orderItem.OrderNo),
+					Status:      domainFinance.JournalStatusPosted,
+					CreatedBy:   "System (ShipOrder)",
+					PostedAt:    time.Now().UTC(),
+					Lines: []domainFinance.JournalLine{
+						{
+							AccountID:   cogsAccountID,
+							AccountCode: "5000",
+							AccountName: cogsAccountName,
+							Debit:       totalCOGS,
+							Credit:      0,
+							Channel:     orderItem.Channel,
+						},
+						{
+							AccountID:   invAccountID,
+							AccountCode: "1300",
+							AccountName: invAccountName,
+							Debit:       0,
+							Credit:      totalCOGS,
+							Channel:     orderItem.Channel,
+						},
 					},
-					{
-						AccountID:   invAccountID,
-						AccountCode: "1300",
-						AccountName: invAccountName,
-						Debit:       0,
-						Credit:      totalCOGS,
-						Channel:     orderItem.Channel,
-					},
-				},
-			}
+				}
 
-			existing, _ := u.financeRepo.FindJournalEntryBySource(txCtx, "sales_delivery", orderItem.ID)
-			if existing == nil {
-				_ = u.financeRepo.CreateJournalEntry(txCtx, journal)
+				existing, err := u.financeRepo.FindJournalEntryBySource(txCtx, "sales_delivery", orderItem.ID)
+				if err != nil {
+					return err
+				}
+				if existing == nil {
+					if err := u.financeRepo.CreateJournalEntry(txCtx, journal); err != nil {
+						return err
+					}
+				}
 			}
 		}
 
@@ -599,20 +617,36 @@ func (u *orderUsecase) CancelOrder(ctx context.Context, id uint) (*domainOrder.O
 			}
 		}
 
-		for _, target := range releaseMap {
+		relKeys := make([]string, 0, len(releaseMap))
+		for k := range releaseMap {
+			relKeys = append(relKeys, k)
+		}
+		sort.Strings(relKeys)
+
+		for _, k := range relKeys {
+			target := releaseMap[k]
 			skuEntity, err := u.skuRepo.FindBySKU(txCtx, target.SKUCode)
-			if err != nil || skuEntity == nil {
+			if err != nil {
+				return err
+			}
+			if skuEntity == nil {
 				continue
 			}
 
-			stk, _ := u.stockRepo.GetBySKUIDForUpdate(txCtx, skuEntity.ID, warehouseID)
+			stk, err := u.stockRepo.GetBySKUIDForUpdate(txCtx, skuEntity.ID, warehouseID)
+			if err != nil {
+				return err
+			}
 			if stk != nil && stk.ReservedQty > 0 {
 				qtyToRel := target.Qty
 				if qtyToRel > stk.ReservedQty {
 					qtyToRel = stk.ReservedQty
 				}
 				updatedStk, err := u.stockRepo.ReleaseStock(txCtx, skuEntity.ID, warehouseID, qtyToRel)
-				if err == nil && updatedStk != nil {
+				if err != nil {
+					return err
+				}
+				if updatedStk != nil {
 					movement := &domainStock.StockMovement{
 						SKUID:         skuEntity.ID,
 						SKUCode:       skuEntity.SKU,
@@ -625,7 +659,9 @@ func (u *orderUsecase) CancelOrder(ctx context.Context, id uint) (*domainOrder.O
 						ReferenceID:   o.OrderNo,
 						Note:          target.Note,
 					}
-					_ = u.stockRepo.CreateMovement(txCtx, movement)
+					if err := u.stockRepo.CreateMovement(txCtx, movement); err != nil {
+						return err
+					}
 				}
 			}
 		}
@@ -747,12 +783,37 @@ func (u *orderUsecase) UpdateStatusByRef(ctx context.Context, ref, status, note 
 		return shipped, false, nil
 	}
 
-	ord.Status = targetStatus
-	if note != "" {
-		ord.Note = note
+	var updated *domainOrder.Order
+	var idempotent bool
+	err = u.withTransaction(ctx, func(txCtx context.Context) error {
+		lockedOrd, err := u.orderRepo.FindByIDForUpdate(txCtx, ord.ID)
+		if err != nil {
+			return err
+		}
+		if lockedOrd == nil {
+			return appErrors.NewAppError("ORDER_NOT_FOUND", "Sales order not found", 404)
+		}
+		if lockedOrd.Status == targetStatus {
+			updated = lockedOrd
+			idempotent = true
+			return nil
+		}
+		if !domainOrder.CanTransition(lockedOrd.Status, targetStatus) {
+			return appErrors.NewAppError("INVALID_ORDER_TRANSITION",
+				fmt.Sprintf("Cannot transition order from %s to %s", lockedOrd.Status, target), 400)
+		}
+		lockedOrd.Status = targetStatus
+		if note != "" {
+			lockedOrd.Note = note
+		}
+		if err := u.orderRepo.Update(txCtx, lockedOrd); err != nil {
+			return appErrors.NewAppError("ORDER_UPDATE_FAILED", "Failed to update order status", 500)
+		}
+		updated = lockedOrd
+		return nil
+	})
+	if err != nil {
+		return nil, false, err
 	}
-	if err := u.orderRepo.Update(ctx, ord); err != nil {
-		return nil, false, appErrors.NewAppError("ORDER_UPDATE_FAILED", "Failed to update order status", 500)
-	}
-	return ord, false, nil
+	return updated, idempotent, nil
 }

@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"chawy-erp-api/pkg/database"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type financeRepository struct {
@@ -207,10 +209,19 @@ func (r *financeRepository) GetExpenseByID(ctx context.Context, id uint) (*domai
 	return &exp, nil
 }
 
+func (r *financeRepository) GetExpenseByIDForUpdate(ctx context.Context, id uint) (*domainFinance.Expense, error) {
+	var exp domainFinance.Expense
+	err := r.getDB(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).First(&exp, id).Error
+	if err != nil {
+		return nil, err
+	}
+	return &exp, nil
+}
+
 func (r *financeRepository) GetExpenseByCode(ctx context.Context, code string) (*domainFinance.Expense, error) {
 	var exp domainFinance.Expense
 	err := r.getDB(ctx).Where("code = ?", code).First(&exp).Error
-	if err == gorm.ErrRecordNotFound {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
 	if err != nil {
@@ -268,7 +279,7 @@ func (r *financeRepository) CreateIncome(ctx context.Context, inc *domainFinance
 
 // NextJournalCode generates JE-YYYY-XXXX
 func NextJournalCode(db *gorm.DB, dateStr string) (string, error) {
-	year := time.Now().Format("2006")
+	year := time.Now().In(bangkokLocation()).Format("2006")
 	if len(dateStr) >= 4 {
 		year = dateStr[:4]
 	}
@@ -276,6 +287,9 @@ func NextJournalCode(db *gorm.DB, dateStr string) (string, error) {
 
 	var lastEntry domainFinance.JournalEntry
 	err := db.Where("code LIKE ?", prefix+"%").Order("code DESC").First(&lastEntry).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", err
+	}
 	seq := 1
 	if err == nil {
 		var lastSeq int
@@ -288,7 +302,7 @@ func NextJournalCode(db *gorm.DB, dateStr string) (string, error) {
 
 // NextExpenseCode generates EXP-YYYY-XXXX
 func NextExpenseCode(db *gorm.DB, dateStr string) (string, error) {
-	year := time.Now().Format("2006")
+	year := time.Now().In(bangkokLocation()).Format("2006")
 	if len(dateStr) >= 4 {
 		year = dateStr[:4]
 	}
@@ -296,6 +310,9 @@ func NextExpenseCode(db *gorm.DB, dateStr string) (string, error) {
 
 	var lastExp domainFinance.Expense
 	err := db.Where("code LIKE ?", prefix+"%").Order("code DESC").First(&lastExp).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", err
+	}
 	seq := 1
 	if err == nil {
 		var lastSeq int

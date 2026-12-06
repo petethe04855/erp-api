@@ -269,7 +269,7 @@ func TestSalesReturn_CreateAndEnforceReturnable(t *testing.T) {
 		},
 	}
 
-	mockOrder.On("FindByID", mock.Anything, orderID).Return(order, nil)
+	mockOrder.On("FindByIDForUpdate", mock.Anything, orderID).Return(order, nil)
 	// Already returned 3 out of 5
 	mockRet.On("CountReturnedQtyByOrderAndSKU", mock.Anything, orderID, uint(0)).Return(map[string]int{
 		"SKU-A": 3,
@@ -409,7 +409,7 @@ func TestSalesReturn_CreateWrongItemRestocks(t *testing.T) {
 		},
 	}
 
-	mockOrder.On("FindByID", mock.Anything, orderID).Return(order, nil)
+	mockOrder.On("FindByIDForUpdate", mock.Anything, orderID).Return(order, nil)
 	mockRet.On("CountReturnedQtyByOrderAndSKU", mock.Anything, orderID, uint(0)).Return(map[string]int{}, nil)
 	mockRet.On("Create", mock.Anything, mock.Anything).Return(nil)
 
@@ -458,7 +458,7 @@ func TestSalesReturn_CreateDamagedNeverRestocks(t *testing.T) {
 		},
 	}
 
-	mockOrder.On("FindByID", mock.Anything, orderID).Return(order, nil)
+	mockOrder.On("FindByIDForUpdate", mock.Anything, orderID).Return(order, nil)
 	mockRet.On("CountReturnedQtyByOrderAndSKU", mock.Anything, orderID, uint(0)).Return(map[string]int{}, nil)
 	mockRet.On("Create", mock.Anything, mock.Anything).Return(nil)
 
@@ -510,7 +510,7 @@ func TestSalesReturn_CreateDamagedWithoutEvidenceRejected(t *testing.T) {
 		},
 	}
 
-	mockOrder.On("FindByID", mock.Anything, orderID).Return(order, nil)
+	mockOrder.On("FindByIDForUpdate", mock.Anything, orderID).Return(order, nil)
 	mockRet.On("CountReturnedQtyByOrderAndSKU", mock.Anything, orderID, uint(0)).Return(map[string]int{}, nil)
 
 	// DAMAGED without any evidence photo -> rejected

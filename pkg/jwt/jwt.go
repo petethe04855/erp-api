@@ -2,6 +2,7 @@ package jwt
 
 import (
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -15,6 +16,9 @@ type Claims struct {
 }
 
 func GenerateToken(userID uint, email, role, secret string, expirationHours int) (string, error) {
+	if strings.TrimSpace(secret) == "" {
+		return "", errors.New("jwt secret must not be empty")
+	}
 	claims := Claims{
 		UserID: userID,
 		Email:  email,
@@ -30,6 +34,9 @@ func GenerateToken(userID uint, email, role, secret string, expirationHours int)
 }
 
 func ValidateToken(tokenString, secret string) (*Claims, error) {
+	if strings.TrimSpace(secret) == "" {
+		return nil, errors.New("jwt secret must not be empty")
+	}
 	token, err := jwt.ParseWithClaims(tokenString, &Claims{}, func(token *jwt.Token) (interface{}, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, errors.New("unexpected signing method")

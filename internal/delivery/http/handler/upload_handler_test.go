@@ -120,4 +120,36 @@ func TestUploadHandler_UploadImage(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 	})
+
+	t.Run("reject jpeg content renamed to .png", func(t *testing.T) {
+		body := &bytes.Buffer{}
+		writer := multipart.NewWriter(body)
+		part, err := writer.CreateFormFile("image", "spoofed.png")
+		assert.NoError(t, err)
+		_, _ = part.Write(jpegBytes())
+		_ = writer.Close()
+
+		req := httptest.NewRequest(http.MethodPost, "/upload/image", body)
+		req.Header.Set("Content-Type", writer.FormDataContentType())
+
+		resp, err := app.Test(req)
+		assert.NoError(t, err)
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	})
+
+	t.Run("reject png content renamed to .jpeg", func(t *testing.T) {
+		body := &bytes.Buffer{}
+		writer := multipart.NewWriter(body)
+		part, err := writer.CreateFormFile("image", "spoofed.jpeg")
+		assert.NoError(t, err)
+		_, _ = part.Write(pngBytes())
+		_ = writer.Close()
+
+		req := httptest.NewRequest(http.MethodPost, "/upload/image", body)
+		req.Header.Set("Content-Type", writer.FormDataContentType())
+
+		resp, err := app.Test(req)
+		assert.NoError(t, err)
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	})
 }

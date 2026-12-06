@@ -3,6 +3,7 @@ package stock
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	domainFormula "chawy-erp-api/internal/domain/formula"
@@ -109,7 +110,11 @@ func (r *deductionResolver) ResolveDeductionItems(
 
 			// Explode Accessories if available
 			if r.skuRepo != nil {
-				if accessories, err := r.skuRepo.FindAccessoriesBySKU(ctx, skuCode); err == nil && len(accessories) > 0 {
+				accessories, err := r.skuRepo.FindAccessoriesBySKU(ctx, skuCode)
+				if err != nil {
+					return nil, err
+				}
+				if len(accessories) > 0 {
 					for _, acc := range accessories {
 						accCode := strings.ToUpper(strings.TrimSpace(acc.AccessorySKU))
 						accQty := acc.Quantity * item.Quantity
@@ -132,9 +137,15 @@ func (r *deductionResolver) ResolveDeductionItems(
 		}
 	}
 
+	keys := make([]string, 0, len(deductionMap))
+	for k := range deductionMap {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
 	result := make([]ResolvedDeductionItem, 0, len(deductionMap))
-	for _, v := range deductionMap {
-		result = append(result, *v)
+	for _, k := range keys {
+		result = append(result, *deductionMap[k])
 	}
 
 	return result, nil

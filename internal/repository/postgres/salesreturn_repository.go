@@ -81,8 +81,8 @@ func (r *SalesReturnRepository) FindAll(ctx context.Context, query salesreturn.Q
 	db := r.getDB(ctx).Model(&salesreturn.SalesReturn{})
 
 	if query.Search != "" {
-		s := "%" + strings.ToLower(query.Search) + "%"
-		db = db.Where("LOWER(return_no) LIKE ? OR LOWER(customer_name) LIKE ? OR LOWER(order_no) LIKE ?", s, s, s)
+		s := likePattern(strings.ToLower(query.Search))
+		db = db.Where("LOWER(return_no) LIKE ? ESCAPE '\\' OR LOWER(customer_name) LIKE ? ESCAPE '\\' OR LOWER(order_no) LIKE ? ESCAPE '\\'", s, s, s)
 	}
 	if query.Status != "" {
 		db = db.Where("status = ?", query.Status)
@@ -107,7 +107,7 @@ func (r *SalesReturnRepository) FindAll(ctx context.Context, query salesreturn.Q
 		return nil, 0, err
 	}
 
-	offset := (query.Page - 1) * query.Limit
+	offset := calcOffset(query.Page, query.Limit)
 	err := db.
 		Preload("Lines").
 		Order("id DESC").

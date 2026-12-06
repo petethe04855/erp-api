@@ -199,6 +199,12 @@ func (u *purchasingUsecase) CreatePO(ctx context.Context, in CreatePOInput) (*do
 
 
 	for _, itm := range in.Items {
+		if itm.Quantity <= 0 {
+			return nil, appErrors.NewAppError("INVALID_QUANTITY", "Quantity must be greater than 0", 400)
+		}
+		if itm.UnitCost < 0 {
+			return nil, appErrors.NewAppError("INVALID_UNIT_COST", "Unit cost must be non-negative", 400)
+		}
 		skuItem, err := u.skuRepo.FindBySKU(ctx, itm.SKU)
 		if err != nil {
 			return nil, err
@@ -391,11 +397,11 @@ func (u *purchasingUsecase) ReceiveGoods(ctx context.Context, in ReceiveGoodsInp
 
 			// Update SKU Master latest cost price if available
 			if line.UnitCost > 0 {
-				_ = u.skuRepo.Update(txCtx, &domainSKU.SKU{
-					ID:        skuEntity.ID,
-					CostPrice: line.UnitCost,
-					UpdatedAt: time.Now(),
-				})
+				skuEntity.CostPrice = line.UnitCost
+				skuEntity.UpdatedAt = time.Now()
+				if err := u.skuRepo.Update(txCtx, skuEntity); err != nil {
+					return err
+				}
 			}
 
 			movement := &domainStock.StockMovement{

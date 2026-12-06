@@ -13,7 +13,6 @@ import (
 	domainOrder "chawy-erp-api/internal/domain/order"
 	domainPurchasing "chawy-erp-api/internal/domain/purchasing"
 	domainQuotation "chawy-erp-api/internal/domain/quotation"
-	domainSKU "chawy-erp-api/internal/domain/sku"
 	usecaseBundle "chawy-erp-api/internal/usecase/bundle"
 	usecaseCatalog "chawy-erp-api/internal/usecase/catalog"
 	usecaseCustomer "chawy-erp-api/internal/usecase/customer"
@@ -21,7 +20,6 @@ import (
 	usecaseOrder "chawy-erp-api/internal/usecase/order"
 	usecasePurchasing "chawy-erp-api/internal/usecase/purchasing"
 	usecaseQuotation "chawy-erp-api/internal/usecase/quotation"
-	usecaseSeq "chawy-erp-api/internal/usecase/sequence"
 	usecaseSettings "chawy-erp-api/internal/usecase/settings"
 	usecaseStock "chawy-erp-api/internal/usecase/stock"
 	appErrors "chawy-erp-api/pkg/errors"
@@ -36,8 +34,6 @@ type WorkspaceHandler struct {
 	orderUsecase      usecaseOrder.Usecase
 	quotationUsecase  usecaseQuotation.Usecase
 	stockUsecase      usecaseStock.Usecase
-	skuRepo           domainSKU.Repository
-	seqUsecase        usecaseSeq.Usecase
 	bundleUsecase     usecaseBundle.Usecase
 	purchasingUsecase usecasePurchasing.Usecase
 	invoiceUsecase    usecaseInvoice.Usecase
@@ -50,25 +46,17 @@ func NewWorkspaceHandler(
 	orderUsecase usecaseOrder.Usecase,
 	quotationUsecase usecaseQuotation.Usecase,
 	stockUsecase usecaseStock.Usecase,
-	skuRepo domainSKU.Repository,
 	bundleUsecase usecaseBundle.Usecase,
 	purchasingUsecase usecasePurchasing.Usecase,
 	invoiceUsecase usecaseInvoice.Usecase,
 	customerUsecase usecaseCustomer.Usecase,
 	settingsUsecase usecaseSettings.Usecase,
-	seqUsecase ...usecaseSeq.Usecase,
 ) *WorkspaceHandler {
-	var su usecaseSeq.Usecase
-	if len(seqUsecase) > 0 {
-		su = seqUsecase[0]
-	}
 	return &WorkspaceHandler{
 		catalogUsecase:    catalogUsecase,
 		orderUsecase:      orderUsecase,
 		quotationUsecase:  quotationUsecase,
 		stockUsecase:      stockUsecase,
-		skuRepo:           skuRepo,
-		seqUsecase:        su,
 		bundleUsecase:     bundleUsecase,
 		purchasingUsecase: purchasingUsecase,
 		invoiceUsecase:    invoiceUsecase,
@@ -154,7 +142,7 @@ func (h *WorkspaceHandler) GetOrders(c *fiber.Ctx) error {
 	records := make([]OrderRecord, len(items))
 	for i, item := range items {
 		o := item.Order
-		invRef := "â€”"
+		invRef := "—"
 		if item.InvoiceStatus != "" {
 			invRef = item.InvoiceStatus
 		}
@@ -1441,10 +1429,10 @@ type companyInfo struct {
 func (h *WorkspaceHandler) loadCompanyInfo(ctx context.Context) companyInfo {
 	info := companyInfo{
 		Name:    "Chawy ERP",
-		Address: "â€“",
-		TaxID:   "â€“",
-		Phone:   "â€“",
-		Email:   "â€“",
+		Address: "–",
+		TaxID:   "–",
+		Phone:   "–",
+		Email:   "–",
 	}
 	if h.settingsUsecase == nil {
 		return info
@@ -1637,7 +1625,7 @@ func (h *WorkspaceHandler) AdjustStock(c *fiber.Ctx) error {
 
 	// Business rules (validation, stock-row lock, movement write, transaction)
 	// live in the stock usecase — the handler only parses and delegates.
-	if err := h.stockUsecase.AdjustBySKU(c.Context(), h.skuRepo, input); err != nil {
+	if err := h.stockUsecase.AdjustBySKU(c.UserContext(), input); err != nil {
 		return err
 	}
 

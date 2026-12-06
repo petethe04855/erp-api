@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -194,12 +195,18 @@ func (r *StockRepository) ReserveStock(ctx context.Context, skuID, warehouseID u
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("sku_id = ? AND warehouse_id = ?", skuID, warehouseID).
 			First(&item).Error
-		if err != nil {
-			return err
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return fmt.Errorf("stock record not found for sku %d warehouse %d", skuID, warehouseID)
 		}
-		item.ReservedQty += qty
-		item.AvailableQty = item.Quantity - item.ReservedQty
-		return tx.Save(&item).Error
+		return err
+	}
+	if item.AvailableQty < qty {
+		return fmt.Errorf("insufficient available stock for sku %d: available %d, requested %d", skuID, item.AvailableQty, qty)
+	}
+	item.ReservedQty += qty
+	item.AvailableQty = item.Quantity - item.ReservedQty
+	return tx.Save(&item).Error
 	}
 	if err := db.Transaction(reserveFn); err != nil {
 		return nil, err
@@ -256,7 +263,7 @@ func (r *StockRepository) GetMovements(ctx context.Context, skuID uint, page, li
 		ExpiryDate        *string            `gorm:"column:expiry_date"`
 	}
 
-	tx := r.db.WithContext(ctx).Table("stock_movements sm").
+	tx := r.getDB(ctx).Table("stock_movements sm").
 		Select(`
 			sm.id,
 			sm.sku_id,

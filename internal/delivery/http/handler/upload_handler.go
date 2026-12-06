@@ -74,13 +74,10 @@ func (h *UploadHandler) UploadImage(c *fiber.Ctx) error {
 		return response.BadRequest(c, "เนื้อหาไฟล์ไม่ใช่รูปภาพ PNG หรือ JPEG ที่ถูกต้อง")
 	}
 	// Extension must agree with actual content (.jpeg aliases to .jpg).
-	if ext != ".png" && ext != ".jpeg" && ext != expectedExt {
+	validExt := (expectedExt == ".png" && ext == ".png") ||
+		(expectedExt == ".jpg" && (ext == ".jpg" || ext == ".jpeg"))
+	if !validExt {
 		return response.BadRequest(c, "นามสกุลไฟล์ไม่ตรงกับเนื้อหารูปภาพจริง")
-	}
-
-	// Rewind so the saved file is complete.
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return response.InternalServerError(c, "ไม่สามารถอ่านไฟล์รูปภาพได้")
 	}
 
 	// 4. Determine target subfolder (e.g. products, logos, customers, returns)
@@ -107,7 +104,7 @@ func (h *UploadHandler) UploadImage(c *fiber.Ctx) error {
 
 	uploadDir := filepath.Join(".", "uploads", folder)
 	if err := os.MkdirAll(uploadDir, 0755); err != nil {
-		return response.InternalServerError(c, "ไม่สามารถสร้างโฟลเดอร์สำหรับเก็บรูปภาพได้: "+err.Error())
+		return response.InternalServerError(c, "ไม่สามารถสร้างโฟลเดอร์สำหรับเก็บรูปภาพได้")
 	}
 
 	// 5. Generate unique filename
@@ -116,7 +113,7 @@ func (h *UploadHandler) UploadImage(c *fiber.Ctx) error {
 
 	// 6. Save file to disk
 	if err := c.SaveFile(file, dst); err != nil {
-		return response.InternalServerError(c, "บันทึกไฟล์รูปภาพไม่สำเร็จ: "+err.Error())
+		return response.InternalServerError(c, "บันทึกไฟล์รูปภาพไม่สำเร็จ")
 	}
 
 	// 7. Return relative URL path

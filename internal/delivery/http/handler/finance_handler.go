@@ -82,6 +82,7 @@ func (h *FinanceHandler) GetSlip(c *fiber.Ctx) error {
 		p := filepath.Join(root, folder, name)
 		if info, err := os.Stat(p); err == nil && !info.IsDir() {
 			c.Set(fiber.HeaderCacheControl, "private, no-store")
+			c.Set("X-Content-Type-Options", "nosniff")
 			return c.SendFile(p)
 		}
 	}
@@ -328,8 +329,15 @@ func validateSlipFile(filename string, data []byte) (string, error) {
 	if len(data) > maxSlipFileSize {
 		return "", errors.New(errSlipTooLarge)
 	}
-	if ext == ".pdf" && http.DetectContentType(data) != "application/pdf" {
+	detected := strings.Split(http.DetectContentType(data), ";")[0]
+	if detected == "image/jpg" {
+		detected = "image/jpeg"
+	}
+	if ext == ".pdf" && detected != "application/pdf" {
 		return "", errors.New(errSlipFakePDF)
+	}
+	if ext != ".pdf" && detected != mimeType {
+		return "", errors.New(errSlipBadType)
 	}
 	return mimeType, nil
 }
@@ -363,7 +371,7 @@ func (h *FinanceHandler) scanSlip(c *fiber.Ctx, folder, prefix, successMsg strin
 	}
 	defer f.Close()
 
-	fileBytes, err := io.ReadAll(f)
+	fileBytes, err := io.ReadAll(io.LimitReader(f, maxSlipFileSize+1))
 	if err != nil {
 		return response.BadRequest(c, "ไม่สามารถอ่านข้อมูลไฟล์ได้")
 	}
@@ -371,6 +379,10 @@ func (h *FinanceHandler) scanSlip(c *fiber.Ctx, folder, prefix, successMsg strin
 	mimeType, err := validateSlipFile(file.Filename, fileBytes)
 	if err != nil {
 		return response.BadRequest(c, err.Error())
+	}
+
+	if strings.TrimSpace(h.geminiKey) == "" {
+		return response.BadRequest(c, "ระบบ AI สแกนใบเสร็จยังไม่พร้อมใช้งาน กรุณาติดต่อผู้ดูแลระบบ")
 	}
 
 	// Save file locally to ./uploads/<folder>
@@ -387,16 +399,13 @@ func (h *FinanceHandler) scanSlip(c *fiber.Ctx, folder, prefix, successMsg strin
 
 	slipURL := fmt.Sprintf("/uploads/%s/%s", folder, filename)
 
-	if strings.TrimSpace(h.geminiKey) == "" {
-		return response.BadRequest(c, "กรุณาตั้งค่า GEMINI_API_KEY ในไฟล์ .env ของระบบหลังบ้านเพื่อเปิดใช้งาน AI สแกนใบเสร็จ")
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(c.UserContext(), 90*time.Second)
 	defer cancel()
 
 	scanResult, err := h.scanner.ScanReceipt(ctx, h.geminiKey, fileBytes, mimeType)
 	if err != nil {
-		return response.BadRequest(c, fmt.Sprintf("AI สแกนรูปภาพไม่สำเร็จ: %v", err))
+		_ = os.Remove(savedPath)
+		return response.BadRequest(c, "AI สแกนรูปภาพไม่สำเร็จ กรุณาลองใหม่อีกครั้งหรือกรอกข้อมูลด้วยตนเอง")
 	}
 
 	type ScanResponse struct {

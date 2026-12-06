@@ -37,6 +37,9 @@ func validatePostingLines(lines []PostingLineInput) error {
 		if line.AccountCode == "" {
 			return appErrors.NewAppError("INVALID_JOURNAL_LINE", "Account code is required on each line", 400)
 		}
+		if math.IsNaN(line.Debit) || math.IsInf(line.Debit, 0) || math.IsNaN(line.Credit) || math.IsInf(line.Credit, 0) {
+			return appErrors.NewAppError("INVALID_JOURNAL_LINE", "Debit and credit must be finite numbers", 400)
+		}
 		if line.Debit < 0 || line.Credit < 0 {
 			return appErrors.NewAppError("INVALID_JOURNAL_LINE", "Debit and credit must be non-negative", 400)
 		}
@@ -341,54 +344,56 @@ func (u *financeUsecase) reverseJournal(ctx context.Context, orig *domainFinance
 }
 
 func (u *financeUsecase) UpdateExpense(ctx context.Context, id uint, in UpdateExpenseInput) (*domainFinance.Expense, error) {
-	exp, err := u.repo.GetExpenseByID(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if exp == nil {
-		return nil, appErrors.ErrNotFound
-	}
-	if exp.Status == domainFinance.ExpenseStatusVoided {
-		return nil, appErrors.NewAppError("EXPENSE_VOIDED", "Voided expenses cannot be edited", 409)
-	}
-
-	if in.Amount <= 0 {
+	if math.IsNaN(in.Amount) || math.IsInf(in.Amount, 0) || in.Amount <= 0 {
 		return nil, appErrors.NewAppError("INVALID_AMOUNT", "Expense amount must be greater than zero", 400)
 	}
 
-	// Only these fields change the posted journal lines.
-	oldAmount, oldDate, oldChannel := exp.Amount, exp.Date, exp.Channel
-
-	if in.Category != "" {
-		exp.Category = in.Category
-	}
-	if in.Channel != "" {
-		exp.Channel = in.Channel
-	}
-	if in.Date != "" {
-		exp.Date = in.Date
-	}
-	exp.Amount = in.Amount
-	exp.ProductName = clip(in.ProductName, maxProductName)
-	exp.PurchaseURL = in.PurchaseURL
-	exp.SlipURL = in.SlipURL
-	exp.Vendor = clip(in.Vendor, maxVendor)
-	exp.InvoiceRef = clip(in.InvoiceRef, maxInvoiceRef)
-	exp.Description = in.Description
-	if strings.TrimSpace(in.CreatedBy) != "" {
-		exp.CreatedBy = clip(in.CreatedBy, maxCreatedBy)
-	}
-
-	actor := strings.TrimSpace(in.UpdatedBy)
-	if actor == "" {
-		actor = exp.CreatedBy
-	}
-	needsRepost := math.Abs(oldAmount-exp.Amount) > 0.005 || oldDate != exp.Date || oldChannel != exp.Channel
-
+	var result *domainFinance.Expense
 	run := func(txCtx context.Context) error {
+		exp, err := u.repo.GetExpenseByIDForUpdate(txCtx, id)
+		if err != nil {
+			return err
+		}
+		if exp == nil {
+			return appErrors.ErrNotFound
+		}
+		if exp.Status == domainFinance.ExpenseStatusVoided {
+			return appErrors.NewAppError("EXPENSE_VOIDED", "Voided expenses cannot be edited", 409)
+		}
+
+		// Only these fields change the posted journal lines.
+		oldAmount, oldDate, oldChannel := exp.Amount, exp.Date, exp.Channel
+
+		if in.Category != "" {
+			exp.Category = in.Category
+		}
+		if in.Channel != "" {
+			exp.Channel = in.Channel
+		}
+		if in.Date != "" {
+			exp.Date = in.Date
+		}
+		exp.Amount = in.Amount
+		exp.ProductName = clip(in.ProductName, maxProductName)
+		exp.PurchaseURL = in.PurchaseURL
+		exp.SlipURL = in.SlipURL
+		exp.Vendor = clip(in.Vendor, maxVendor)
+		exp.InvoiceRef = clip(in.InvoiceRef, maxInvoiceRef)
+		exp.Description = in.Description
+		if strings.TrimSpace(in.CreatedBy) != "" {
+			exp.CreatedBy = clip(in.CreatedBy, maxCreatedBy)
+		}
+
+		actor := strings.TrimSpace(in.UpdatedBy)
+		if actor == "" {
+			actor = exp.CreatedBy
+		}
+		needsRepost := math.Abs(oldAmount-exp.Amount) > 0.005 || oldDate != exp.Date || oldChannel != exp.Channel
+
 		if err := u.repo.UpdateExpense(txCtx, exp); err != nil {
 			return err
 		}
+		result = exp
 		if !needsRepost {
 			return nil
 		}
@@ -417,28 +422,29 @@ func (u *financeUsecase) UpdateExpense(ctx context.Context, id uint, in UpdateEx
 	if err := u.inTx(ctx, run); err != nil {
 		return nil, err
 	}
-	return exp, nil
+	return result, nil
 }
 
 func (u *financeUsecase) VoidExpense(ctx context.Context, id uint, actor, reason string) (*domainFinance.Expense, error) {
-	exp, err := u.repo.GetExpenseByID(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if exp == nil {
-		return nil, appErrors.ErrNotFound
-	}
-	if exp.Status == domainFinance.ExpenseStatusVoided {
-		return nil, appErrors.NewAppError("EXPENSE_ALREADY_VOIDED", "Expense has already been voided", 409)
-	}
-
 	actor = strings.TrimSpace(actor)
 	if actor == "" {
 		actor = "system"
 	}
 	reason = truncateRunes(strings.TrimSpace(reason), 255)
 
+	var result *domainFinance.Expense
 	run := func(txCtx context.Context) error {
+		exp, err := u.repo.GetExpenseByIDForUpdate(txCtx, id)
+		if err != nil {
+			return err
+		}
+		if exp == nil {
+			return appErrors.ErrNotFound
+		}
+		if exp.Status == domainFinance.ExpenseStatusVoided {
+			return appErrors.NewAppError("EXPENSE_ALREADY_VOIDED", "Expense has already been voided", 409)
+		}
+
 		active, err := u.activeExpenseJournal(txCtx, exp)
 		if err != nil {
 			return err
@@ -458,13 +464,17 @@ func (u *financeUsecase) VoidExpense(ctx context.Context, id uint, actor, reason
 		exp.VoidedAt = &now
 		exp.VoidedBy = actor
 		exp.VoidReason = reason
-		return u.repo.UpdateExpense(txCtx, exp)
+		if err := u.repo.UpdateExpense(txCtx, exp); err != nil {
+			return err
+		}
+		result = exp
+		return nil
 	}
 
 	if err := u.inTx(ctx, run); err != nil {
 		return nil, err
 	}
-	return exp, nil
+	return result, nil
 }
 
 func (u *financeUsecase) GetExpenseByID(ctx context.Context, id uint) (*domainFinance.Expense, error) {

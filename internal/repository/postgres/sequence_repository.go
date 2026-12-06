@@ -2,14 +2,13 @@ package postgres
 
 import (
 	"context"
-	"fmt"
 	"strings"
+	"time"
 
 	domainSeq "chawy-erp-api/internal/domain/sequence"
 	"chawy-erp-api/pkg/database"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 type SequenceRepository struct {
@@ -28,46 +27,20 @@ func (r *SequenceRepository) NextNumber(ctx context.Context, docType string, dat
 	db := r.getDB(ctx)
 	docType = strings.ToUpper(strings.TrimSpace(docType))
 	dateStr = strings.TrimSpace(dateStr)
+	now := time.Now()
 
-	// Use Postgres INSERT ... ON CONFLICT DO UPDATE ... RETURNING last_number
-	// or row locking within transaction.
-	// For SQLite (in unit tests) vs Postgres (in production), we can do an atomic row lock:
-	var seq domainSeq.DocumentSequence
-	err := db.Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("document_type = ? AND business_date = ?", docType, dateStr).
-		First(&seq).Error
-
+	// Single atomic upsert works on both PostgreSQL and SQLite 3.35+ without
+	// causing SQLSTATE 25P02 aborted transactions on concurrent first inserts.
+	var nextNum int
+	err := db.Raw(`
+		INSERT INTO document_sequences (document_type, business_date, last_number, created_at, updated_at)
+		VALUES (?, ?, 1, ?, ?)
+		ON CONFLICT (document_type, business_date)
+		DO UPDATE SET last_number = document_sequences.last_number + 1, updated_at = ?
+		RETURNING last_number
+	`, docType, dateStr, now, now, now).Scan(&nextNum).Error
 	if err != nil {
-		if err == gorm.ErrRecordNotFound {
-			// First entry for this date and document type
-			seq = domainSeq.DocumentSequence{
-				DocumentType: docType,
-				BusinessDate: dateStr,
-				LastNumber:   1,
-			}
-			if createErr := db.Create(&seq).Error; createErr != nil {
-				// Handle potential race if concurrent insert happened right before
-				var retrySeq domainSeq.DocumentSequence
-				if retryErr := db.Clauses(clause.Locking{Strength: "UPDATE"}).
-					Where("document_type = ? AND business_date = ?", docType, dateStr).
-					First(&retrySeq).Error; retryErr == nil {
-					retrySeq.LastNumber++
-					if saveErr := db.Save(&retrySeq).Error; saveErr != nil {
-						return 0, saveErr
-					}
-					return retrySeq.LastNumber, nil
-				}
-				return 0, fmt.Errorf("failed to create sequence: %w", createErr)
-			}
-			return 1, nil
-		}
 		return 0, err
 	}
-
-	seq.LastNumber++
-	if err := db.Save(&seq).Error; err != nil {
-		return 0, err
-	}
-
-	return seq.LastNumber, nil
+	return nextNum, nil
 }

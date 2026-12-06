@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -33,7 +34,7 @@ func (h *OrderHandler) Create(c *fiber.Ctx) error {
 	itemInputs := make([]usecaseOrder.CreateItemInput, len(req.Items))
 	for i, item := range req.Items {
 		if item.Quantity <= 0 {
-			item.Quantity = 1
+			return response.BadRequest(c, fmt.Sprintf("Quantity for SKU %s must be greater than 0", item.SKU))
 		}
 		itemInputs[i] = usecaseOrder.CreateItemInput{
 			SKU:      item.SKU,
@@ -131,7 +132,11 @@ func (h *OrderHandler) Ship(c *fiber.Ctx) error {
 	}
 
 	var req dto.ShipOrderRequest
-	_ = c.BodyParser(&req)
+	if len(c.Body()) > 0 {
+		if err := c.BodyParser(&req); err != nil {
+			return response.BadRequest(c, "Invalid request body")
+		}
+	}
 	if req.WarehouseID == 0 {
 		req.WarehouseID = 1
 	}

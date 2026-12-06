@@ -321,6 +321,11 @@ func (u *authUsecase) CreateUser(ctx context.Context, input CreateUserInput) (*d
 			displayName = fn
 		}
 		go func(m mailer.Mailer, toEmail, toName, pass, r string) {
+			defer func() {
+				if rec := recover(); rec != nil {
+					log.Printf("[PANIC] Failed to send credentials email to %s: %v", toEmail, rec)
+				}
+			}()
 			if err := m.SendUserCredentials(toEmail, toName, pass, r); err != nil {
 				log.Printf("[ERROR] Failed to send credentials email to %s: %v", toEmail, err)
 			} else {

@@ -55,9 +55,10 @@ func (h *WorkspaceHandler) GetCustomers(c *fiber.Ctx) error {
 		search = strings.TrimSpace(c.Query("search", ""))
 	}
 
-	// The customer usecase keeps the workspace query semantics (search also
-	// matches contact_person); count/scan errors stay ignored like before.
-	customers, total, _ := h.customerUsecase.ListForWorkspace(c.Context(), domainCustomer.WorkspaceQuery{Page: page, Limit: limit, Search: search})
+	customers, total, err := h.customerUsecase.ListForWorkspace(c.UserContext(), domainCustomer.WorkspaceQuery{Page: page, Limit: limit, Search: search})
+	if err != nil {
+		return err
+	}
 
 	records := make([]CustomerRecord, len(customers))
 	for i, cust := range customers {

@@ -87,6 +87,10 @@ func (f *wsPurchRepo) FindPOByID(ctx context.Context, id uint) (*domainPurchasin
 	return nil, nil
 }
 
+func (f *wsPurchRepo) FindPOByIDForUpdate(ctx context.Context, id uint) (*domainPurchasing.PurchaseOrder, error) {
+	return f.FindPOByID(ctx, id)
+}
+
 func (f *wsPurchRepo) FindAllGoodsIssues(ctx context.Context, q domainPurchasing.GoodsIssueQuery) ([]domainStock.StockMovement, int64, error) {
 	f.lastIssueQuery = q
 	out := make([]domainStock.StockMovement, 0, len(f.movements))
