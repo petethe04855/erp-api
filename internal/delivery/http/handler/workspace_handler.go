@@ -1376,6 +1376,8 @@ type IssueRecord struct {
 	Date     string `json:"date"`
 	Channel  string `json:"channel"`
 	OrderRef string `json:"orderRef"`
+	Status   string `json:"status"`
+	CanVoid  bool   `json:"canVoid"`
 }
 
 // formatMovementChannel formats raw reference type or channel to user-friendly "Manual", "Shopee", "TikTok"
@@ -1529,11 +1531,26 @@ func (h *WorkspaceHandler) GetGoodsIssues(c *fiber.Ctx) error {
 		return response.InternalServerError(c, "Failed to load goods issues")
 	}
 
-	records := make([]IssueRecord, len(movements))
+	ids := make([]uint, len(movements))
 	for i, m := range movements {
+		ids[i] = m.ID
+	}
+	voidedMap, err := h.purchasingUsecase.FindVoidedGoodsIssueIDs(c.Context(), ids)
+	if err != nil {
+		return response.InternalServerError(c, "Failed to load goods issue statuses")
+	}
+
+	records := make([]IssueRecord, len(movements))
+	for i := range movements {
+		m := &movements[i]
+		isVoided := voidedMap[m.ID]
+		status := "ACTIVE"
+		if isVoided {
+			status = "VOIDED"
+		}
 		records[i] = IssueRecord{
 			ID:       m.ID,
-			Code:     fmt.Sprintf("GI-%s-%04d", m.CreatedAt.Format("2006/01/02"), m.ID),
+			Code:     fmt.Sprintf("GI-%s-%04d", m.CreatedAt.Format("2006-01-02"), m.ID),
 			SKU:      m.SKUCode,
 			SKUName:  m.SKUCode,
 			Qty:      m.Quantity,
@@ -1541,6 +1558,8 @@ func (h *WorkspaceHandler) GetGoodsIssues(c *fiber.Ctx) error {
 			Date:     m.CreatedAt.Format("2006-01-02"),
 			Channel:  formatMovementChannel(m.ReferenceType, m.ReferenceID),
 			OrderRef: m.ReferenceID,
+			Status:   status,
+			CanVoid:  usecasePurchasing.IsVoidableGoodsIssue(m) && !isVoided,
 		}
 	}
 
@@ -1561,6 +1580,13 @@ func (h *WorkspaceHandler) GetGoodsIssueByID(c *fiber.Ctx) error {
 		return response.InternalServerError(c, "Failed to load goods issue")
 	}
 
+	voidedMap, _ := h.purchasingUsecase.FindVoidedGoodsIssueIDs(c.Context(), []uint{m.ID})
+	isVoided := voidedMap[m.ID]
+	status := "ACTIVE"
+	if isVoided {
+		status = "VOIDED"
+	}
+
 	return response.OK(c, fiber.Map{
 		"id":       m.ID,
 		"code":     fmt.Sprintf("GI-%04d", m.ID),
@@ -1571,6 +1597,8 @@ func (h *WorkspaceHandler) GetGoodsIssueByID(c *fiber.Ctx) error {
 		"date":     m.CreatedAt.Format("2006-01-02 15:04"),
 		"channel":  formatMovementChannel(m.ReferenceType, m.ReferenceID),
 		"orderRef": m.ReferenceID,
+		"status":   status,
+		"canVoid":  usecasePurchasing.IsVoidableGoodsIssue(m) && !isVoided,
 	})
 }
 
@@ -1606,7 +1634,7 @@ func (h *WorkspaceHandler) CreateGoodsIssue(c *fiber.Ctx) error {
 
 	return response.Created(c, IssueRecord{
 		ID:       movement.ID,
-		Code:     fmt.Sprintf("GI-%s-%04d", movement.CreatedAt.Format("2006/01/02"), movement.ID),
+		Code:     fmt.Sprintf("GI-%s-%04d", movement.CreatedAt.Format("2006-01-02"), movement.ID),
 		SKU:      movement.SKUCode,
 		SKUName:  movement.SKUCode,
 		Qty:      movement.Quantity,
@@ -1614,7 +1642,38 @@ func (h *WorkspaceHandler) CreateGoodsIssue(c *fiber.Ctx) error {
 		Date:     movement.CreatedAt.Format("2006-01-02"),
 		Channel:  formatMovementChannel(movement.ReferenceType, movement.ReferenceID),
 		OrderRef: movement.ReferenceID,
+		Status:   "ACTIVE",
+		CanVoid:  usecasePurchasing.IsVoidableGoodsIssue(movement),
 	}, "Goods issued successfully")
+}
+
+func (h *WorkspaceHandler) VoidGoodsIssue(c *fiber.Ctx) error {
+	id, err := strconv.ParseUint(c.Params("id"), 10, 32)
+	if err != nil {
+		return response.BadRequest(c, "Invalid goods issue ID")
+	}
+
+	var req struct {
+		Reason string `json:"reason"`
+	}
+	_ = c.BodyParser(&req)
+
+	reversal, err := h.purchasingUsecase.VoidGoodsIssue(c.Context(), uint(id), req.Reason)
+	if err != nil {
+		if appErr := asAppError(err); appErr != nil {
+			return respondAppError(c, appErr)
+		}
+		return response.BadRequest(c, "Failed to void goods issue: "+err.Error())
+	}
+
+	return response.OK(c, fiber.Map{
+		"voidedId":           uint(id),
+		"reversalMovementId": reversal.ID,
+		"sku":                reversal.SKUCode,
+		"restoredQty":        reversal.Quantity,
+		"afterQty":           reversal.AfterQty,
+		"note":               reversal.Note,
+	}, "Goods issue voided and stock restored")
 }
 
 func (h *WorkspaceHandler) AdjustStock(c *fiber.Ctx) error {
