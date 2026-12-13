@@ -171,6 +171,14 @@ func (f *fakePurchRepo) FindGoodsIssueByID(ctx context.Context, id uint) (*domai
 	return nil, nil
 }
 
+func (f *fakePurchRepo) FindGoodsIssueByIDForUpdate(ctx context.Context, id uint) (*domainStock.StockMovement, error) {
+	return f.FindGoodsIssueByID(ctx, id)
+}
+
+func (f *fakePurchRepo) FindVoidedGoodsIssueIDs(ctx context.Context, ids []uint) (map[uint]bool, error) {
+	return map[uint]bool{}, nil
+}
+
 type fakeStockRepoP struct {
 	stocks    map[uint]*domainStock.Stock
 	movements []domainStock.StockMovement

@@ -68,6 +68,8 @@ type Usecase interface {
 	// Goods receive / issue documents (workspace screens)
 	CreateGoodsReceive(ctx context.Context, in CreateGoodsReceiveInput) (*domainPurchasing.GoodsReceive, error)
 	CreateGoodsIssue(ctx context.Context, in CreateGoodsIssueInput) (*domainStock.StockMovement, error)
+	VoidGoodsIssue(ctx context.Context, id uint, reason string) (*domainStock.StockMovement, error)
+	FindVoidedGoodsIssueIDs(ctx context.Context, ids []uint) (map[uint]bool, error)
 	ListGoodsReceives(ctx context.Context, q domainPurchasing.GoodsReceiveQuery) ([]domainPurchasing.GoodsReceive, int64, error)
 	GetGoodsReceive(ctx context.Context, id uint) (*domainPurchasing.GoodsReceive, error)
 	ListGoodsIssues(ctx context.Context, q domainPurchasing.GoodsIssueQuery) ([]domainStock.StockMovement, int64, error)

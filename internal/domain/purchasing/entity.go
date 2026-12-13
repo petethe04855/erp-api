@@ -14,6 +14,8 @@ const (
 	StatusApproved  POStatus = "APPROVED"
 	StatusReceived  POStatus = "RECEIVED"
 	StatusCancelled POStatus = "CANCELLED"
+
+	GoodsIssueVoidRefType = "GOODS_ISSUE_VOID"
 )
 
 type Supplier struct {
@@ -146,4 +148,6 @@ type Repository interface {
 	// Goods Issue documents (backed by OUT stock movements)
 	FindAllGoodsIssues(ctx context.Context, query GoodsIssueQuery) ([]domainStock.StockMovement, int64, error)
 	FindGoodsIssueByID(ctx context.Context, id uint) (*domainStock.StockMovement, error)
+	FindGoodsIssueByIDForUpdate(ctx context.Context, id uint) (*domainStock.StockMovement, error)
+	FindVoidedGoodsIssueIDs(ctx context.Context, ids []uint) (map[uint]bool, error)
 }
