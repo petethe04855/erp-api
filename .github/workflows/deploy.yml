@@ -31,6 +31,7 @@ jobs:
           SSH_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
           KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
           VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT || vars.VPS_PORT || '22' }}
         run: |
           set -eu
           mkdir -p ~/.ssh
@@ -59,8 +60,12 @@ jobs:
           fi
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
-          if ! ssh-keygen -F "$VPS_HOST" -f ~/.ssh/known_hosts >/dev/null; then
-            echo "::error::VPS_SSH_KNOWN_HOSTS has no entry matching VPS_HOST."
+          TARGET="$VPS_HOST"
+          if [ "$VPS_PORT" != "22" ]; then
+            TARGET="[$VPS_HOST]:$VPS_PORT"
+          fi
+          if ! ssh-keygen -F "$TARGET" -f ~/.ssh/known_hosts >/dev/null && ! ssh-keygen -F "$VPS_HOST" -f ~/.ssh/known_hosts >/dev/null; then
+            echo "::error::VPS_SSH_KNOWN_HOSTS has no entry matching $TARGET."
             exit 1
           fi
 
@@ -80,17 +85,19 @@ jobs:
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT || vars.VPS_PORT || '22' }}
         run: |
           set -euo pipefail
-          ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes \
+          ssh -4 -p "$VPS_PORT" -o BatchMode=yes -o ConnectTimeout=30 -o StrictHostKeyChecking=yes \
             "$VPS_USER@$VPS_HOST" true
 
-          docker save erp-api:${GITHUB_SHA} | ssh -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" docker load
+          docker save erp-api:${GITHUB_SHA} | ssh -4 -p "$VPS_PORT" -o ConnectTimeout=30 -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" docker load
 
       - name: Deploy and check API
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT || vars.VPS_PORT || '22' }}
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
           TIKTOK_APP_KEY: ${{ secrets.TIKTOK_APP_KEY }}
@@ -137,9 +144,9 @@ jobs:
           for name, value in settings.items():
               print(f"{name}={value}")
           PY
-          scp -o StrictHostKeyChecking=yes "$RUNNER_TEMP/api-config" "$VPS_USER@$VPS_HOST:/tmp/erp-api-config-$GITHUB_SHA"
+          scp -4 -P "$VPS_PORT" -o ConnectTimeout=30 -o StrictHostKeyChecking=yes "$RUNNER_TEMP/api-config" "$VPS_USER@$VPS_HOST:/tmp/erp-api-config-$GITHUB_SHA"
           rm -f "$RUNNER_TEMP/api-config"
-          ssh -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" bash -s -- "$GITHUB_SHA" <<'SCRIPT'
+          ssh -4 -p "$VPS_PORT" -o ConnectTimeout=30 -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" bash -s -- "$GITHUB_SHA" <<'SCRIPT'
           set -euo pipefail
           sha="$1"
           config="/tmp/erp-api-config-$sha"
@@ -178,8 +185,9 @@ jobs:
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT || vars.VPS_PORT || '22' }}
         run: |
-          ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" bash -s <<'SCRIPT'
+          ssh -4 -p "$VPS_PORT" -o BatchMode=yes -o ConnectTimeout=30 -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" bash -s <<'SCRIPT'
           current_img=$(docker inspect --format '{{.Image}}' erp-api 2>/dev/null || true)
           docker images 'erp-api' --format '{{.Repository}}:{{.Tag}} {{.ID}}' \
             | tail -n +3 \
@@ -197,8 +205,9 @@ jobs:
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT || vars.VPS_PORT || '22' }}
         run: |
-          status=$(ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" bash -s <<'SCRIPT'
+          status=$(ssh -4 -p "$VPS_PORT" -o BatchMode=yes -o ConnectTimeout=30 -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" bash -s <<'SCRIPT'
           if ! docker inspect erp-api >/dev/null 2>&1; then
             echo 'ยังไม่มี container API'
           elif [ "$(docker inspect --format '{{.State.Status}}' erp-api)" != running ]; then
