@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"chawy-erp-api/config"
@@ -138,6 +140,7 @@ type tiktokUsecase struct {
 	tiktokClient *pkgTikTok.Client
 	orderUsecase domainOrder.Repository
 	formulaRepo  domainFormula.Repository
+	tokenMu      sync.Mutex
 	skuRepo      domainSKU.Repository
 	bundleRepo   domainBundle.Repository
 	stockRepo    domainStock.Repository
@@ -356,6 +359,11 @@ func (u *tiktokUsecase) SyncOrders(ctx context.Context, days int) (*SyncResultRe
 
 	decryptedToken, err := pkgCrypto.DecryptAESGCM(conn.AccessToken, u.getEncryptionKey())
 	if err != nil {
+		finishErr := time.Now().UTC()
+		run.FinishedAt = &finishErr
+		run.Status = "Failed"
+		run.Error = "failed to decrypt access token"
+		_ = u.tiktokRepo.UpdateSyncRun(ctx, run)
 		return nil, fmt.Errorf("failed to decrypt access token: %w", err)
 	}
 
@@ -689,7 +697,14 @@ func (u *tiktokUsecase) deductStockForOrder(ctx context.Context, orderID string)
 		}
 		var toDeduct []ValidatedStock
 
-		for _, target := range aggMap {
+		deductKeys := make([]string, 0, len(aggMap))
+		for k := range aggMap {
+			deductKeys = append(deductKeys, k)
+		}
+		sort.Strings(deductKeys)
+
+		for _, k := range deductKeys {
+			target := aggMap[k]
 			skuEntity, err := u.skuRepo.FindBySKU(txCtx, target.SKUCode)
 			if err != nil {
 				return err
@@ -916,6 +931,9 @@ func (u *tiktokUsecase) SyncOrder(ctx context.Context, in SyncOrderInput) error 
 		if strings.TrimSpace(it.TikTokSKU) == "" || (it.Qty <= 0 && it.Quantity <= 0) {
 			return appErrors.NewAppError("INVALID_INPUT", "Each item needs a SKU and a positive quantity", 400)
 		}
+		if it.Price < 0 {
+			return appErrors.NewAppError("INVALID_INPUT", "Item price cannot be negative", 400)
+		}
 	}
 
 	// Idempotency: already-ingested orders are acknowledged without rewriting.
@@ -1006,6 +1024,9 @@ func (u *tiktokUsecase) GetSyncLogs(ctx context.Context, limit int) ([]domainTik
 
 // Helpers
 func (u *tiktokUsecase) ensureAccessToken(ctx context.Context) (*domainTikTok.TiktokConnection, error) {
+	u.tokenMu.Lock()
+	defer u.tokenMu.Unlock()
+
 	conn, err := u.tiktokRepo.GetConnection(ctx)
 	if err != nil || conn == nil || conn.AccessToken == "" {
 		return nil, appErrors.NewAppError("UNAUTHORIZED", "TikTok Shop is not connected", 401)

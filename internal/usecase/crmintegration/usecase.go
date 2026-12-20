@@ -6,6 +6,7 @@ package crmintegration
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -234,14 +235,21 @@ func (u *usecase) CreateGoodsIssue(ctx context.Context, in GoodsIssueInput) (*Go
 			return nil
 		}
 
+		sortedItems := make([]GoodsIssueLine, len(in.Items))
+		copy(sortedItems, in.Items)
+		sort.Slice(sortedItems, func(i, j int) bool {
+			return sortedItems[i].SKUID < sortedItems[j].SKUID
+		})
+
 		type locked struct {
 			line GoodsIssueLine
 			sku  *domainSKU.SKU
 			stk  *domainStock.Stock
+			lots []domainStock.StockLot
 		}
-		rows := make([]locked, 0, len(in.Items))
+		rows := make([]locked, 0, len(sortedItems))
 		var shortages []Shortage
-		for _, line := range in.Items {
+		for _, line := range sortedItems {
 			s, err := u.skus.FindByID(txCtx, line.SKUID)
 			if err != nil {
 				return err
@@ -261,7 +269,11 @@ func (u *usecase) CreateGoodsIssue(ctx context.Context, in GoodsIssueInput) (*Go
 				shortages = append(shortages, Shortage{SKUID: s.ID, SKUCode: s.SKU, Requested: line.Qty, Available: available})
 				continue
 			}
-			rows = append(rows, locked{line: line, sku: s, stk: stk})
+			lots, err := u.stock.GetAvailableLotsForUpdate(txCtx, s.ID, in.WarehouseID)
+			if err != nil {
+				return err
+			}
+			rows = append(rows, locked{line: line, sku: s, stk: stk, lots: lots})
 		}
 		if len(shortages) > 0 {
 			return &InsufficientStockError{Shortages: shortages}
@@ -291,13 +303,43 @@ func (u *usecase) CreateGoodsIssue(ctx context.Context, in GoodsIssueInput) (*Go
 			if err != nil {
 				return err
 			}
-			if err := u.stock.CreateMovement(txCtx, &domainStock.StockMovement{
-				SKUID: r.sku.ID, SKUCode: r.sku.SKU, WarehouseID: in.WarehouseID, Type: domainStock.MovementOut,
-				Quantity: r.line.Qty, BeforeQty: r.stk.Quantity, AfterQty: updated.Quantity,
-				Channel: "CRM", ReferenceType: domainCRMIntegration.ReferenceType, ReferenceID: record.GIRef,
-				Note: truncate(note, 255), CreatedAt: u.now(),
-			}); err != nil {
-				return err
+			needed := r.line.Qty
+			currentStockQty := r.stk.Quantity
+			for _, lot := range r.lots {
+				if needed <= 0 {
+					break
+				}
+				lotAvail := lot.Quantity - lot.ReservedQty
+				if lotAvail <= 0 {
+					continue
+				}
+				deductQty := lotAvail
+				if deductQty > needed {
+					deductQty = needed
+				}
+				if _, err := u.stock.DeductLotQuantity(txCtx, lot.ID, deductQty); err != nil {
+					return err
+				}
+				if err := u.stock.CreateMovement(txCtx, &domainStock.StockMovement{
+					SKUID: r.sku.ID, SKUCode: r.sku.SKU, WarehouseID: in.WarehouseID, StockLotID: &lot.ID, Type: domainStock.MovementOut,
+					Quantity: deductQty, BeforeQty: currentStockQty, AfterQty: currentStockQty - deductQty,
+					Channel: "CRM", ReferenceType: domainCRMIntegration.ReferenceType, ReferenceID: record.GIRef,
+					Note: truncate(note, 255), CreatedAt: u.now(),
+				}); err != nil {
+					return err
+				}
+				currentStockQty -= deductQty
+				needed -= deductQty
+			}
+			if needed > 0 {
+				if err := u.stock.CreateMovement(txCtx, &domainStock.StockMovement{
+					SKUID: r.sku.ID, SKUCode: r.sku.SKU, WarehouseID: in.WarehouseID, Type: domainStock.MovementOut,
+					Quantity: needed, BeforeQty: currentStockQty, AfterQty: updated.Quantity,
+					Channel: "CRM", ReferenceType: domainCRMIntegration.ReferenceType, ReferenceID: record.GIRef,
+					Note: truncate(note, 255), CreatedAt: u.now(),
+				}); err != nil {
+					return err
+				}
 			}
 		}
 		result = &GoodsIssueResult{GIRef: record.GIRef, Status: "issued", Items: record.Items}
@@ -310,8 +352,9 @@ func (u *usecase) CreateGoodsIssue(ctx context.Context, in GoodsIssueInput) (*Go
 }
 
 func truncate(s string, n int) string {
-	if len(s) <= n {
+	runes := []rune(s)
+	if len(runes) <= n {
 		return s
 	}
-	return s[:n]
+	return string(runes[:n])
 }

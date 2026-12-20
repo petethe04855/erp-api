@@ -22,6 +22,7 @@ type CreateInput struct {
 	TaxID         string
 	Logo          string
 	Channel       string
+	CreatedBy     *uint
 }
 
 type UpdateInput struct {
@@ -98,10 +99,16 @@ func (u *customerUsecase) Create(ctx context.Context, in CreateInput) (*domainCu
 		Logo:          in.Logo,
 		Channel:       in.Channel,
 		Status:        "active",
+		CreatedBy:     in.CreatedBy,
 	}
 
 	if err := u.repo.Create(ctx, c); err != nil {
 		return nil, err
+	}
+	if c.CreatedBy != nil && *c.CreatedBy > 0 {
+		if reloaded, err := u.repo.FindByID(ctx, c.ID); err == nil && reloaded != nil {
+			return reloaded, nil
+		}
 	}
 	return c, nil
 }

@@ -37,8 +37,14 @@ func (h *InvoiceHandler) Create(c *fiber.Ctx) error {
 		return response.BadRequest(c, "Order ID is required")
 	}
 
+	var createdBy *uint
+	if uid, ok := c.Locals("userID").(uint); ok && uid > 0 {
+		createdBy = &uid
+	}
+
 	result, err := h.usecase.CreateFromOrder(c.Context(), usecaseInvoice.CreateInvoiceFromOrderInput{
-		OrderID: req.OrderID,
+		OrderID:   req.OrderID,
+		CreatedBy: createdBy,
 	})
 	if err != nil {
 		return err

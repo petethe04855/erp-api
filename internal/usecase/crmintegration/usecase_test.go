@@ -70,6 +70,14 @@ func (f *fakeStock) GetBySKUIDForUpdate(ctx context.Context, sku, wh uint) (*dom
 	return f.GetBySKUID(ctx, sku, wh)
 }
 
+func (f *fakeStock) GetAvailableLotsForUpdate(_ context.Context, _, _ uint) ([]domainStock.StockLot, error) {
+	return nil, nil
+}
+
+func (f *fakeStock) DeductLotQuantity(_ context.Context, _ uint, _ int) (*domainStock.StockLot, error) {
+	return nil, nil
+}
+
 func (f *fakeStock) UpdateQuantity(_ context.Context, sku, wh uint, delta int) (*domainStock.Stock, error) {
 	s := f.rows[stockKey{sku, wh}]
 	s.Quantity += delta

@@ -29,6 +29,8 @@ type Invoice struct {
 	PaymentMethod string     `json:"payment_method" gorm:"size:50"`
 	DueDate       *time.Time `json:"due_date"`
 	PaidAt        *time.Time `json:"paid_at"`
+	CreatedBy     *uint      `json:"created_by,omitempty" gorm:"column:created_by;index"`
+	CreatedByName string     `json:"created_by_name,omitempty" gorm:"-"`
 	CreatedAt     time.Time  `json:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at"`
 }

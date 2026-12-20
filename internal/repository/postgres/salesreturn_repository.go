@@ -40,6 +40,7 @@ func (r *SalesReturnRepository) FindByID(ctx context.Context, id uint) (*salesre
 		}
 		return nil, err
 	}
+	r.populateCreatorNames(ctx, []*salesreturn.SalesReturn{&item})
 	return &item, nil
 }
 
@@ -71,6 +72,7 @@ func (r *SalesReturnRepository) FindByReturnNo(ctx context.Context, returnNo str
 		}
 		return nil, err
 	}
+	r.populateCreatorNames(ctx, []*salesreturn.SalesReturn{&item})
 	return &item, nil
 }
 
@@ -81,8 +83,8 @@ func (r *SalesReturnRepository) FindAll(ctx context.Context, query salesreturn.Q
 	db := r.getDB(ctx).Model(&salesreturn.SalesReturn{})
 
 	if query.Search != "" {
-		s := "%" + strings.ToLower(query.Search) + "%"
-		db = db.Where("LOWER(return_no) LIKE ? OR LOWER(customer_name) LIKE ? OR LOWER(order_no) LIKE ?", s, s, s)
+		s := likePattern(strings.ToLower(query.Search))
+		db = db.Where("LOWER(return_no) LIKE ? ESCAPE '\\' OR LOWER(customer_name) LIKE ? ESCAPE '\\' OR LOWER(order_no) LIKE ? ESCAPE '\\'", s, s, s)
 	}
 	if query.Status != "" {
 		db = db.Where("status = ?", query.Status)
@@ -107,7 +109,7 @@ func (r *SalesReturnRepository) FindAll(ctx context.Context, query salesreturn.Q
 		return nil, 0, err
 	}
 
-	offset := (query.Page - 1) * query.Limit
+	offset := calcOffset(query.Page, query.Limit)
 	err := db.
 		Preload("Lines").
 		Order("id DESC").
@@ -117,8 +119,36 @@ func (r *SalesReturnRepository) FindAll(ctx context.Context, query salesreturn.Q
 	if err != nil {
 		return nil, 0, err
 	}
+	ptrs := make([]*salesreturn.SalesReturn, len(items))
+	for i := range items {
+		ptrs[i] = &items[i]
+	}
+	r.populateCreatorNames(ctx, ptrs)
 
 	return items, total, nil
+}
+
+func (r *SalesReturnRepository) populateCreatorNames(ctx context.Context, items []*salesreturn.SalesReturn) {
+	ids := make([]uint, 0, len(items))
+	for _, item := range items {
+		if item != nil && item.CreatedBy != nil && *item.CreatedBy > 0 {
+			ids = append(ids, item.ID)
+		}
+	}
+	var names map[uint]string
+	if len(ids) > 0 {
+		names = fetchCreatorNamesByRowID(r.getDB(ctx), ctx, "sales_returns", ids)
+	}
+	for _, item := range items {
+		if item == nil {
+			continue
+		}
+		if name, ok := names[item.ID]; ok && name != "" {
+			item.CreatedByName = name
+		} else if item.CreatedByLegacy != "" {
+			item.CreatedByName = item.CreatedByLegacy
+		}
+	}
 }
 
 func (r *SalesReturnRepository) Update(ctx context.Context, ret *salesreturn.SalesReturn) error {

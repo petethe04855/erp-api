@@ -86,6 +86,30 @@ func main() {
 		log.Fatalf("[FATAL] Could not connect to database: %v", err)
 	}
 
+	// 2.9 Pre-migration: preserve legacy varchar sales_returns.created_by as
+	// created_by_legacy before AutoMigrate introduces bigint created_by.
+	if err := db.Exec(`
+		DO $$
+		BEGIN
+			IF EXISTS (
+				SELECT 1
+				FROM information_schema.columns
+				WHERE table_name = 'sales_returns'
+				  AND column_name = 'created_by'
+				  AND data_type IN ('character varying', 'text', 'character')
+			) AND NOT EXISTS (
+				SELECT 1
+				FROM information_schema.columns
+				WHERE table_name = 'sales_returns'
+				  AND column_name = 'created_by_legacy'
+			) THEN
+				ALTER TABLE sales_returns RENAME COLUMN created_by TO created_by_legacy;
+			END IF;
+		END $$;
+	`).Error; err != nil {
+		log.Printf("[WARN] sales_returns.created_by pre-migration failed: %v", err)
+	}
+
 	// 3. Database Auto Migration
 	if err := db.AutoMigrate(
 		&domainAuth.User{},
@@ -219,7 +243,7 @@ func main() {
 
 	bundleUsecase := usecaseBundle.NewBundleUsecase(bundleRepo, skuRepo, stockRepo)
 	formulaUsecase := usecaseFormula.NewFormulaUsecase(formulaRepo, skuRepo, stockRepo)
-	stockUsecase := usecaseStock.NewStockUsecaseWithTx(stockRepo, txManager)
+	stockUsecase := usecaseStock.NewStockUsecaseWithDeps(stockRepo, skuRepo, txManager)
 	customerUsecase := usecaseCustomer.NewCustomerUsecase(customerRepo)
 	orderUsecase := usecaseOrder.NewOrderUsecase(db, orderRepo, skuRepo, bundleRepo, formulaRepo, stockRepo, financeRepo, sequenceUsecase)
 	purchasingUsecase := usecasePurchasing.NewPurchasingUsecaseWithTx(db, purchasingRepo, skuRepo, stockRepo, txManager, sequenceUsecase)
@@ -265,7 +289,7 @@ func main() {
 	catalogRepo := postgres.NewCatalogRepository(db)
 	catalogUsecase := usecaseCatalog.NewCatalogUsecase(catalogRepo, skuRepo, txManager)
 
-	workspaceHdl := handler.NewWorkspaceHandler(catalogUsecase, orderUsecase, quotationUsecase, stockUsecase, skuRepo, bundleUsecase, purchasingUsecase, invoiceUsecase, customerUsecase, settingsUsecase, sequenceUsecase)
+	workspaceHdl := handler.NewWorkspaceHandler(catalogUsecase, orderUsecase, quotationUsecase, stockUsecase, bundleUsecase, purchasingUsecase, invoiceUsecase, customerUsecase, settingsUsecase)
 
 	tiktokHdl := handler.NewTikTokHandler(tiktokUsecase)
 	settingsHdl := handler.NewSettingsHandler(settingsUsecase)
@@ -308,7 +332,7 @@ func main() {
 	allowedOrigins := cfg.AllowedOrigins
 	if allowedOrigins == "" {
 		allowedOrigins = "http://localhost:3000,http://localhost:3001,http://localhost:8082,http://127.0.0.1:8082,http://localhost:8083,http://127.0.0.1:8083,http://127.0.0.1:3000,http://127.0.0.1:3001"
-	} else {
+	} else if cfg.Environment != "production" {
 		if !strings.Contains(allowedOrigins, "8082") {
 			allowedOrigins += ",http://localhost:8082,http://127.0.0.1:8082"
 		}

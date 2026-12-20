@@ -18,6 +18,8 @@ type Customer struct {
 	Logo          string    `json:"logo" gorm:"size:500"`
 	Channel       string    `json:"channel" gorm:"size:50;default:'direct'"` // tiktok, shopee, direct, etc.
 	Status        string    `json:"status" gorm:"size:50;default:'active'"`
+	CreatedBy     *uint     `json:"created_by,omitempty" gorm:"column:created_by;index"`
+	CreatedByName string    `json:"created_by_name,omitempty" gorm:"-"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
 }

@@ -105,7 +105,7 @@ func (r *ShopeeIncomeRepository) FindAll(ctx context.Context, filter shopee.Inco
 }
 
 func (r *ShopeeIncomeRepository) FindByMonth(ctx context.Context, year int, month int) ([]shopee.ShopeeIncome, error) {
-	startDate := time.Date(year, time.Month(month), 1, 0, 0, 0, 0, time.UTC)
+	startDate := time.Date(year, time.Month(month), 1, 0, 0, 0, 0, bangkokLocation())
 	endDate := startDate.AddDate(0, 1, 0)
 
 	var list []shopee.ShopeeIncome

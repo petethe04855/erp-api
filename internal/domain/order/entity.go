@@ -51,10 +51,12 @@ type Order struct {
 	Channel      string      `json:"channel" gorm:"size:50;default:'direct'"` // direct, tiktok, shopee
 	Status       Status      `json:"status" gorm:"size:50;default:'PENDING'"`
 	TotalAmount  float64     `json:"total_amount" gorm:"type:numeric(12,2);default:0"`
-	Note         string      `json:"note" gorm:"size:255"`
-	Items        []OrderItem `json:"items" gorm:"foreignKey:OrderID"`
-	CreatedAt    time.Time   `json:"created_at"`
-	UpdatedAt    time.Time   `json:"updated_at"`
+	Note          string      `json:"note" gorm:"size:255"`
+	CreatedBy     *uint       `json:"created_by,omitempty" gorm:"column:created_by;index"`
+	CreatedByName string      `json:"created_by_name,omitempty" gorm:"-"`
+	Items         []OrderItem `json:"items" gorm:"foreignKey:OrderID"`
+	CreatedAt     time.Time   `json:"created_at"`
+	UpdatedAt     time.Time   `json:"updated_at"`
 }
 
 type OrderItem struct {

@@ -51,8 +51,9 @@ func (h *SalesReturnHandler) List(c *fiber.Ctx) error {
 
 	whID := bodyReq.WarehouseID
 	if whID == 0 {
-		w, _ := strconv.Atoi(c.Query("warehouse_id", "0"))
-		whID = uint(w)
+		if w, err := strconv.ParseUint(c.Query("warehouse_id", "0"), 10, 32); err == nil {
+			whID = uint(w)
+		}
 	}
 
 	search := bodyReq.Search
@@ -139,9 +140,9 @@ func (h *SalesReturnHandler) Create(c *fiber.Ctx) error {
 		return response.BadRequest(c, "Invalid request body")
 	}
 
-	username, _ := c.Locals("username").(string)
-	if username == "" {
-		username = "System"
+	var createdBy *uint
+	if uid, ok := c.Locals("userID").(uint); ok && uid > 0 {
+		createdBy = &uid
 	}
 
 	var retDate *time.Time
@@ -171,7 +172,7 @@ func (h *SalesReturnHandler) Create(c *fiber.Ctx) error {
 		ReturnDate:  retDate,
 		Reason:      req.Reason,
 		Note:        req.Note,
-		CreatedBy:   username,
+		CreatedBy:   createdBy,
 		Lines:       lines,
 	}
 
@@ -266,7 +267,11 @@ func (h *SalesReturnHandler) Reject(c *fiber.Ctx) error {
 	}
 
 	var req dto.ReasonRequest
-	_ = c.BodyParser(&req)
+	if len(c.Body()) > 0 {
+		if err := c.BodyParser(&req); err != nil {
+			return response.BadRequest(c, "Invalid request body")
+		}
+	}
 
 	username, _ := c.Locals("username").(string)
 	item, err := h.uc.Reject(c.UserContext(), uint(id), req.Reason, username)
@@ -284,7 +289,11 @@ func (h *SalesReturnHandler) Cancel(c *fiber.Ctx) error {
 	}
 
 	var req dto.ReasonRequest
-	_ = c.BodyParser(&req)
+	if len(c.Body()) > 0 {
+		if err := c.BodyParser(&req); err != nil {
+			return response.BadRequest(c, "Invalid request body")
+		}
+	}
 
 	username, _ := c.Locals("username").(string)
 	item, err := h.uc.Cancel(c.UserContext(), uint(id), req.Reason, username)

@@ -331,9 +331,11 @@ func (u *quotationUsecase) ConvertToSalesOrder(ctx context.Context, id uint) (*C
 		if q.Status != domainQuotation.StatusPending && q.Status != domainQuotation.StatusApproved {
 			return appErrors.NewAppError("QUOTATION_NOT_APPROVED", "Only Pending or Approved quotations can be converted to a Sales Order", 400)
 		}
-		// Block expired quotations.
+		// Block expired quotations (compare YYYY-MM-DD in Asia/Bangkok).
 		if domainQuotation.IsValidDate(q.ValidUntil) {
-			if validUntil, _ := time.Parse("2006-01-02", q.ValidUntil); validUntil.Before(time.Now()) {
+			bangkok := time.FixedZone("Asia/Bangkok", 7*3600)
+			today := time.Now().In(bangkok).Format("2006-01-02")
+			if q.ValidUntil < today {
 				return appErrors.NewAppError("QUOTATION_EXPIRED", "Quotation has expired", 400)
 			}
 		}
@@ -439,7 +441,9 @@ func (u *quotationUsecase) ConvertToSalesOrder(ctx context.Context, id uint) (*C
 								ReferenceID:   orderNo,
 								Note:          fmt.Sprintf("Reserved for bundle %s from quotation %s", line.SKU, q.Code),
 							}
-							_ = u.stockRepo.CreateMovement(txCtx, movement)
+							if err := u.stockRepo.CreateMovement(txCtx, movement); err != nil {
+								return err
+							}
 						}
 					} else {
 						stk, err := u.stockRepo.GetBySKUIDForUpdate(txCtx, skuEntity.ID, warehouseID)
@@ -472,7 +476,9 @@ func (u *quotationUsecase) ConvertToSalesOrder(ctx context.Context, id uint) (*C
 							ReferenceID:   orderNo,
 							Note:          fmt.Sprintf("Reserved for order from quotation %s", q.Code),
 						}
-						_ = u.stockRepo.CreateMovement(txCtx, movement)
+						if err := u.stockRepo.CreateMovement(txCtx, movement); err != nil {
+							return err
+						}
 					}
 				} else {
 					// Check formula repo
@@ -522,7 +528,9 @@ func (u *quotationUsecase) ConvertToSalesOrder(ctx context.Context, id uint) (*C
 							ReferenceID:   orderNo,
 							Note:          fmt.Sprintf("Reserved for formula %s from quotation %s", formula.Code, q.Code),
 						}
-						_ = u.stockRepo.CreateMovement(txCtx, movement)
+						if err := u.stockRepo.CreateMovement(txCtx, movement); err != nil {
+							return err
+						}
 					}
 				}
 			}

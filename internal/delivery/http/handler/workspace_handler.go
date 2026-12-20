@@ -13,7 +13,6 @@ import (
 	domainOrder "chawy-erp-api/internal/domain/order"
 	domainPurchasing "chawy-erp-api/internal/domain/purchasing"
 	domainQuotation "chawy-erp-api/internal/domain/quotation"
-	domainSKU "chawy-erp-api/internal/domain/sku"
 	usecaseBundle "chawy-erp-api/internal/usecase/bundle"
 	usecaseCatalog "chawy-erp-api/internal/usecase/catalog"
 	usecaseCustomer "chawy-erp-api/internal/usecase/customer"
@@ -21,7 +20,6 @@ import (
 	usecaseOrder "chawy-erp-api/internal/usecase/order"
 	usecasePurchasing "chawy-erp-api/internal/usecase/purchasing"
 	usecaseQuotation "chawy-erp-api/internal/usecase/quotation"
-	usecaseSeq "chawy-erp-api/internal/usecase/sequence"
 	usecaseSettings "chawy-erp-api/internal/usecase/settings"
 	usecaseStock "chawy-erp-api/internal/usecase/stock"
 	appErrors "chawy-erp-api/pkg/errors"
@@ -36,8 +34,6 @@ type WorkspaceHandler struct {
 	orderUsecase      usecaseOrder.Usecase
 	quotationUsecase  usecaseQuotation.Usecase
 	stockUsecase      usecaseStock.Usecase
-	skuRepo           domainSKU.Repository
-	seqUsecase        usecaseSeq.Usecase
 	bundleUsecase     usecaseBundle.Usecase
 	purchasingUsecase usecasePurchasing.Usecase
 	invoiceUsecase    usecaseInvoice.Usecase
@@ -50,25 +46,17 @@ func NewWorkspaceHandler(
 	orderUsecase usecaseOrder.Usecase,
 	quotationUsecase usecaseQuotation.Usecase,
 	stockUsecase usecaseStock.Usecase,
-	skuRepo domainSKU.Repository,
 	bundleUsecase usecaseBundle.Usecase,
 	purchasingUsecase usecasePurchasing.Usecase,
 	invoiceUsecase usecaseInvoice.Usecase,
 	customerUsecase usecaseCustomer.Usecase,
 	settingsUsecase usecaseSettings.Usecase,
-	seqUsecase ...usecaseSeq.Usecase,
 ) *WorkspaceHandler {
-	var su usecaseSeq.Usecase
-	if len(seqUsecase) > 0 {
-		su = seqUsecase[0]
-	}
 	return &WorkspaceHandler{
 		catalogUsecase:    catalogUsecase,
 		orderUsecase:      orderUsecase,
 		quotationUsecase:  quotationUsecase,
 		stockUsecase:      stockUsecase,
-		skuRepo:           skuRepo,
-		seqUsecase:        su,
 		bundleUsecase:     bundleUsecase,
 		purchasingUsecase: purchasingUsecase,
 		invoiceUsecase:    invoiceUsecase,
@@ -85,9 +73,10 @@ type OrderRecord struct {
 	Date     string  `json:"date"`
 	Amount   float64 `json:"amount"`
 	Status   string  `json:"status"`
-	Channel  string  `json:"channel"`
-	Items    int     `json:"items"`
-	InvRef   string  `json:"invRef"`
+	Channel   string  `json:"channel"`
+	Items     int     `json:"items"`
+	InvRef    string  `json:"invRef"`
+	CreatedBy string  `json:"createdBy"`
 }
 
 func (h *WorkspaceHandler) GetOrders(c *fiber.Ctx) error {
@@ -154,21 +143,22 @@ func (h *WorkspaceHandler) GetOrders(c *fiber.Ctx) error {
 	records := make([]OrderRecord, len(items))
 	for i, item := range items {
 		o := item.Order
-		invRef := "â€”"
+		invRef := "—"
 		if item.InvoiceStatus != "" {
 			invRef = item.InvoiceStatus
 		}
 
 		records[i] = OrderRecord{
-			ID:       o.ID,
-			Code:     o.OrderNo,
-			Customer: o.CustomerName,
-			Date:     o.CreatedAt.Format("2006-01-02"),
-			Amount:   o.TotalAmount,
-			Status:   string(o.Status),
-			Channel:  o.Channel,
-			Items:    len(o.Items),
-			InvRef:   invRef,
+			ID:        o.ID,
+			Code:      o.OrderNo,
+			Customer:  o.CustomerName,
+			Date:      o.CreatedAt.Format("2006-01-02"),
+			Amount:    o.TotalAmount,
+			Status:    string(o.Status),
+			Channel:   o.Channel,
+			Items:     len(o.Items),
+			InvRef:    invRef,
+			CreatedBy: o.CreatedByName,
 		}
 	}
 
@@ -219,27 +209,34 @@ func (h *WorkspaceHandler) CreateSalesOrder(c *fiber.Ctx) error {
 		note = "VAT_INC:false"
 	}
 
+	var createdBy *uint
+	if uid, ok := c.Locals("userID").(uint); ok && uid > 0 {
+		createdBy = &uid
+	}
+
 	order, err := h.orderUsecase.Create(c.Context(), usecaseOrder.CreateOrderInput{
 		CustomerName: req.Customer,
 		Channel:      channel,
 		Note:         note,
 		Items:        items,
 		VATIncluded:  includeVat,
+		CreatedBy:    createdBy,
 	})
 	if err != nil {
 		return err
 	}
 
 	rec := OrderRecord{
-		ID:       order.ID,
-		Code:     order.OrderNo,
-		Customer: order.CustomerName,
-		Date:     order.CreatedAt.Format("2006-01-02"),
-		Amount:   order.TotalAmount,
-		Status:   string(order.Status),
-		Channel:  order.Channel,
-		Items:    len(order.Items),
-		InvRef:   "—",
+		ID:        order.ID,
+		Code:      order.OrderNo,
+		Customer:  order.CustomerName,
+		Date:      order.CreatedAt.Format("2006-01-02"),
+		Amount:    order.TotalAmount,
+		Status:    string(order.Status),
+		Channel:   order.Channel,
+		Items:     len(order.Items),
+		InvRef:    "—",
+		CreatedBy: order.CreatedByName,
 	}
 	return response.Created(c, rec, "Sales order created successfully")
 }
@@ -283,6 +280,7 @@ func (h *WorkspaceHandler) GetSalesOrderByID(c *fiber.Ctx) error {
 		"amount":     ord.TotalAmount,
 		"status":     string(ord.Status),
 		"note":       ord.Note,
+		"createdBy":  ord.CreatedByName,
 		"includeVat": includeVat,
 		"lines":      lines,
 		"itemsCount": len(ord.Items),
@@ -404,6 +402,7 @@ type InvoiceRecord struct {
 	Balance   float64 `json:"balance"`
 	IsOverdue bool    `json:"isOverdue"`
 	Status    string  `json:"status"`
+	CreatedBy string  `json:"createdBy"`
 }
 
 func (h *WorkspaceHandler) GetInvoices(c *fiber.Ctx) error {
@@ -499,6 +498,7 @@ func (h *WorkspaceHandler) GetInvoices(c *fiber.Ctx) error {
 			Balance:   balance,
 			IsOverdue: isOverdue,
 			Status:    string(inv.Status),
+			CreatedBy: inv.CreatedByName,
 		}
 	}
 
@@ -506,7 +506,12 @@ func (h *WorkspaceHandler) GetInvoices(c *fiber.Ctx) error {
 }
 
 func (h *WorkspaceHandler) CreateInvoiceFromSO(c *fiber.Ctx) error {
-	inv, existed, err := h.invoiceUsecase.CreateFromSalesOrderRef(c.Context(), c.Params("soRef"))
+	var createdBy *uint
+	if uid, ok := c.Locals("userID").(uint); ok && uid > 0 {
+		createdBy = &uid
+	}
+
+	inv, existed, err := h.invoiceUsecase.CreateFromSalesOrderRef(c.Context(), c.Params("soRef"), createdBy)
 	if err != nil {
 		if appErr := asAppError(err); appErr != nil {
 			return respondAppError(c, appErr)
@@ -547,6 +552,7 @@ func (h *WorkspaceHandler) CreateInvoiceFromSO(c *fiber.Ctx) error {
 		Paid:      paid,
 		Balance:   balance,
 		Status:    string(inv.Status),
+		CreatedBy: inv.CreatedByName,
 	}
 
 	if existed {
@@ -635,6 +641,7 @@ func (h *WorkspaceHandler) GetInvoiceByID(c *fiber.Ctx) error {
 		"issueDate":       inv.CreatedAt.Format("2006-01-02"),
 		"date":            inv.CreatedAt.Format("2006-01-02 15:04"),
 		"dueDate":         dueDateStr,
+		"createdBy":       inv.CreatedByName,
 		"lines":           lines,
 		"itemsCount":      len(lines),
 	})
@@ -1443,10 +1450,10 @@ type companyInfo struct {
 func (h *WorkspaceHandler) loadCompanyInfo(ctx context.Context) companyInfo {
 	info := companyInfo{
 		Name:    "Chawy ERP",
-		Address: "â€“",
-		TaxID:   "â€“",
-		Phone:   "â€“",
-		Email:   "â€“",
+		Address: "–",
+		TaxID:   "–",
+		Phone:   "–",
+		Email:   "–",
 	}
 	if h.settingsUsecase == nil {
 		return info
@@ -1696,7 +1703,7 @@ func (h *WorkspaceHandler) AdjustStock(c *fiber.Ctx) error {
 
 	// Business rules (validation, stock-row lock, movement write, transaction)
 	// live in the stock usecase — the handler only parses and delegates.
-	if err := h.stockUsecase.AdjustBySKU(c.Context(), h.skuRepo, input); err != nil {
+	if err := h.stockUsecase.AdjustBySKU(c.UserContext(), input); err != nil {
 		return err
 	}
 

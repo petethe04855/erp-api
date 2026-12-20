@@ -52,6 +52,8 @@ type CustomerResponse struct {
 	Logo          string `json:"logo"`
 	Channel       string `json:"channel"`
 	Status        string `json:"status"`
+	CreatedBy     *uint  `json:"createdBy,omitempty"`
+	CreatedByName string `json:"createdByName,omitempty"`
 	CreatedAt     string `json:"createdAt,omitempty"`
 	UpdatedAt     string `json:"updatedAt,omitempty"`
 }
@@ -71,6 +73,8 @@ func NewCustomerResponse(c *domainCustomer.Customer) CustomerResponse {
 		Logo:          c.Logo,
 		Channel:       c.Channel,
 		Status:        c.Status,
+		CreatedBy:     c.CreatedBy,
+		CreatedByName: c.CreatedByName,
 	}
 	if !c.CreatedAt.IsZero() {
 		resp.CreatedAt = c.CreatedAt.Format(time.RFC3339)

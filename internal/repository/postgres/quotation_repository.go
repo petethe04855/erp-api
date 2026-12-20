@@ -85,7 +85,7 @@ func (r *QuotationRepository) List(ctx context.Context, page, limit int) ([]doma
 	if err := tx.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	if err := tx.Offset((page - 1) * limit).Limit(limit).Order("id DESC").Find(&items).Error; err != nil {
+	if err := tx.Offset(calcOffset(page, limit)).Limit(limit).Order("id DESC").Find(&items).Error; err != nil {
 		return nil, 0, err
 	}
 	return items, total, nil
@@ -99,12 +99,12 @@ func (r *QuotationRepository) ListFiltered(ctx context.Context, q domainQuotatio
 	tx := r.handle(ctx).Model(&domainQuotation.Quotation{})
 
 	if q.Search != "" {
-		pat := "%" + q.Search + "%"
-		tx = tx.Where("code ILIKE ? OR customer_name ILIKE ?", pat, pat)
+		pat := likePattern(q.Search)
+		tx = tx.Where("code ILIKE ? ESCAPE '\\' OR customer_name ILIKE ? ESCAPE '\\'", pat, pat)
 	}
 
 	if q.ExpiredOnly {
-		today := time.Now().Format("2006-01-02")
+		today := time.Now().In(bangkokLocation()).Format("2006-01-02")
 		tx = tx.Where("valid_until != '' AND valid_until < ? AND status IN ('Pending', 'Draft', 'Sent', 'Approved')", today)
 	} else if q.Status != "" && !strings.EqualFold(q.Status, "all") {
 		tx = tx.Where("LOWER(status) = ?", strings.ToLower(q.Status))
