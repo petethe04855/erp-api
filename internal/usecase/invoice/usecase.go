@@ -17,7 +17,8 @@ import (
 )
 
 type CreateInvoiceFromOrderInput struct {
-	OrderID uint
+	OrderID   uint
+	CreatedBy *uint
 }
 
 type MarkPaidInput struct {
@@ -31,7 +32,7 @@ type Usecase interface {
 	// CreateFromSalesOrderRef creates (or returns) the invoice for a sales
 	// order referenced by document number or id. The bool reports whether an
 	// invoice already existed.
-	CreateFromSalesOrderRef(ctx context.Context, soRef string) (*domainInvoice.Invoice, bool, error)
+	CreateFromSalesOrderRef(ctx context.Context, soRef string, createdBy ...*uint) (*domainInvoice.Invoice, bool, error)
 	GetByID(ctx context.Context, id uint) (*domainInvoice.Invoice, error)
 	List(ctx context.Context, q domainInvoice.Query) ([]domainInvoice.Invoice, int64, error)
 	MarkAsPaid(ctx context.Context, in MarkPaidInput) (*domainInvoice.Invoice, error)
@@ -151,10 +152,17 @@ func (u *invoiceUsecase) CreateFromOrder(ctx context.Context, in CreateInvoiceFr
 			PaidAmount:   0,
 			Status:       domainInvoice.StatusUnpaid,
 			DueDate:      &dueDate,
+			CreatedBy:    in.CreatedBy,
 		}
 
 		if err := u.invRepo.Create(txCtx, inv); err != nil {
 			return err
+		}
+		if inv.CreatedBy != nil && *inv.CreatedBy > 0 {
+			if reloaded, err := u.invRepo.FindByID(txCtx, inv.ID); err == nil && reloaded != nil {
+				created = reloaded
+				return nil
+			}
 		}
 		created = inv
 		return nil
@@ -175,7 +183,7 @@ func (u *invoiceUsecase) CreateFromOrder(ctx context.Context, in CreateInvoiceFr
 // CreateFromSalesOrderRef creates (or returns) the invoice for a sales order
 // referenced by document number or id. The bool reports whether an invoice
 // already existed.
-func (u *invoiceUsecase) CreateFromSalesOrderRef(ctx context.Context, soRef string) (*domainInvoice.Invoice, bool, error) {
+func (u *invoiceUsecase) CreateFromSalesOrderRef(ctx context.Context, soRef string, createdBy ...*uint) (*domainInvoice.Invoice, bool, error) {
 	ord, err := u.orderRepo.FindByRef(ctx, soRef)
 	if err != nil {
 		return nil, false, err
@@ -200,7 +208,12 @@ func (u *invoiceUsecase) CreateFromSalesOrderRef(ctx context.Context, soRef stri
 		return existing, true, nil
 	}
 
-	inv, err := u.CreateFromOrder(ctx, CreateInvoiceFromOrderInput{OrderID: ord.ID})
+	var creatorID *uint
+	if len(createdBy) > 0 {
+		creatorID = createdBy[0]
+	}
+
+	inv, err := u.CreateFromOrder(ctx, CreateInvoiceFromOrderInput{OrderID: ord.ID, CreatedBy: creatorID})
 	if err != nil {
 		return nil, false, err
 	}

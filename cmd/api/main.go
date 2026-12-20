@@ -86,6 +86,30 @@ func main() {
 		log.Fatalf("[FATAL] Could not connect to database: %v", err)
 	}
 
+	// 2.9 Pre-migration: preserve legacy varchar sales_returns.created_by as
+	// created_by_legacy before AutoMigrate introduces bigint created_by.
+	if err := db.Exec(`
+		DO $$
+		BEGIN
+			IF EXISTS (
+				SELECT 1
+				FROM information_schema.columns
+				WHERE table_name = 'sales_returns'
+				  AND column_name = 'created_by'
+				  AND data_type IN ('character varying', 'text', 'character')
+			) AND NOT EXISTS (
+				SELECT 1
+				FROM information_schema.columns
+				WHERE table_name = 'sales_returns'
+				  AND column_name = 'created_by_legacy'
+			) THEN
+				ALTER TABLE sales_returns RENAME COLUMN created_by TO created_by_legacy;
+			END IF;
+		END $$;
+	`).Error; err != nil {
+		log.Printf("[WARN] sales_returns.created_by pre-migration failed: %v", err)
+	}
+
 	// 3. Database Auto Migration
 	if err := db.AutoMigrate(
 		&domainAuth.User{},

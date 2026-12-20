@@ -22,6 +22,7 @@ type CustomerRecord struct {
 	Address       string `json:"address"`
 	Province      string `json:"province"`
 	Logo          string `json:"logo"`
+	CreatedBy     string `json:"createdBy"`
 }
 
 func (h *WorkspaceHandler) GetCustomers(c *fiber.Ctx) error {
@@ -76,6 +77,7 @@ func (h *WorkspaceHandler) GetCustomers(c *fiber.Ctx) error {
 			Address:       cust.Address,
 			Province:      cust.Province,
 			Logo:          cust.Logo,
+			CreatedBy:     cust.CreatedByName,
 		}
 	}
 
@@ -96,6 +98,11 @@ func (h *WorkspaceHandler) CreateCustomer(c *fiber.Ctx) error {
 		return response.BadRequest(c, "Invalid request body")
 	}
 
+	var createdBy *uint
+	if uid, ok := c.Locals("userID").(uint); ok && uid > 0 {
+		createdBy = &uid
+	}
+
 	cust, err := h.customerUsecase.CreateForWorkspace(c.Context(), usecaseCustomer.WorkspaceCreateInput{
 		Name:          req.Name,
 		ContactPerson: req.ContactPerson,
@@ -104,6 +111,7 @@ func (h *WorkspaceHandler) CreateCustomer(c *fiber.Ctx) error {
 		TaxID:         req.TaxID,
 		Address:       req.Address,
 		Logo:          req.Logo,
+		CreatedBy:     createdBy,
 	})
 	if err != nil {
 		return err
@@ -118,6 +126,7 @@ func (h *WorkspaceHandler) CreateCustomer(c *fiber.Ctx) error {
 		TaxID:         cust.TaxID,
 		Address:       cust.Address,
 		Logo:          cust.Logo,
+		CreatedBy:     cust.CreatedByName,
 	}
 	return response.Created(c, rec, "Customer created successfully")
 }
@@ -150,6 +159,7 @@ func (h *WorkspaceHandler) GetCustomerByID(c *fiber.Ctx) error {
 		"logo":          cust.Logo,
 		"channel":       cust.Channel,
 		"status":        cust.Status,
+		"createdBy":     cust.CreatedByName,
 		"createdAt":     cust.CreatedAt.Format("2006-01-02 15:04"),
 	})
 }

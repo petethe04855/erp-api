@@ -92,7 +92,8 @@ type SalesReturnResponse struct {
 	Subtotal           float64                   `json:"subtotal"`
 	VatAdjust          float64                   `json:"vat_adjust"`
 	NetAmount          float64                   `json:"net_amount"`
-	CreatedBy          string                    `json:"created_by"`
+	CreatedBy          *uint                     `json:"created_by"`
+	CreatedByName      string                    `json:"created_by_name"`
 	ApprovedBy         string                    `json:"approved_by"`
 	CompletedBy        string                    `json:"completed_by"`
 	Lines              []SalesReturnLineResponse `json:"lines"`
@@ -125,6 +126,7 @@ func NewSalesReturnResponse(ret *domainReturn.SalesReturn) SalesReturnResponse {
 		VatAdjust:          ret.VatAdjust,
 		NetAmount:          ret.NetAmount,
 		CreatedBy:          ret.CreatedBy,
+		CreatedByName:      ret.CreatedByName,
 		ApprovedBy:         ret.ApprovedBy,
 		CompletedBy:        ret.CompletedBy,
 		CreatedAt:          ret.CreatedAt,

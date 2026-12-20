@@ -43,12 +43,18 @@ func (h *OrderHandler) Create(c *fiber.Ctx) error {
 		}
 	}
 
+	var createdBy *uint
+	if uid, ok := c.Locals("userID").(uint); ok && uid > 0 {
+		createdBy = &uid
+	}
+
 	result, err := h.usecase.Create(c.Context(), usecaseOrder.CreateOrderInput{
 		CustomerID:   req.CustomerID,
 		CustomerName: req.CustomerName,
 		Channel:      req.Channel,
 		Note:         req.Note,
 		Items:        itemInputs,
+		CreatedBy:    createdBy,
 	})
 	if err != nil {
 		return err

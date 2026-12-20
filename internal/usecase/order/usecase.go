@@ -38,7 +38,8 @@ type CreateOrderInput struct {
 	Items        []CreateItemInput `json:"items"`
 	// VATIncluded marks the order as VAT-inclusive; the Usecase computes the
 	// final total so no caller can overwrite amounts afterwards (FULL-17).
-	VATIncluded bool `json:"vat_included"`
+	VATIncluded bool  `json:"vat_included"`
+	CreatedBy   *uint `json:"created_by,omitempty"`
 }
 
 type Usecase interface {
@@ -225,6 +226,7 @@ func (u *orderUsecase) Create(ctx context.Context, in CreateOrderInput) (*domain
 		Status:       domainOrder.StatusPending,
 		TotalAmount:  totalAmount,
 		Note:         in.Note,
+		CreatedBy:    in.CreatedBy,
 		Items:        items,
 	}
 
@@ -237,6 +239,12 @@ func (u *orderUsecase) Create(ctx context.Context, in CreateOrderInput) (*domain
 
 	if err != nil {
 		return nil, err
+	}
+
+	if order.CreatedBy != nil && *order.CreatedBy > 0 {
+		if reloaded, err := u.orderRepo.FindByID(ctx, order.ID); err == nil && reloaded != nil {
+			return reloaded, nil
+		}
 	}
 
 	return order, nil

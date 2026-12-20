@@ -138,6 +138,7 @@ func TestSalesReturnResponseMatchesDomainJSON(t *testing.T) {
 	now := time.Date(2026, 11, 2, 14, 30, 0, 0, time.UTC)
 	orderID := uint(11)
 	customerID := uint(22)
+	createdByID := uint(7)
 	line := domainReturn.SalesReturnLine{
 		ID:             1,
 		ReturnID:       8,
@@ -176,7 +177,8 @@ func TestSalesReturnResponseMatchesDomainJSON(t *testing.T) {
 		Subtotal:           200,
 		VatAdjust:          14,
 		NetAmount:          214,
-		CreatedBy:          "staff",
+		CreatedBy:          &createdByID,
+		CreatedByName:      "staff",
 		ApprovedBy:         "owner",
 		CompletedBy:        "",
 		Lines:              []domainReturn.SalesReturnLine{line},

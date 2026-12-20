@@ -140,9 +140,9 @@ func (h *SalesReturnHandler) Create(c *fiber.Ctx) error {
 		return response.BadRequest(c, "Invalid request body")
 	}
 
-	username, _ := c.Locals("username").(string)
-	if username == "" {
-		username = "System"
+	var createdBy *uint
+	if uid, ok := c.Locals("userID").(uint); ok && uid > 0 {
+		createdBy = &uid
 	}
 
 	var retDate *time.Time
@@ -172,7 +172,7 @@ func (h *SalesReturnHandler) Create(c *fiber.Ctx) error {
 		ReturnDate:  retDate,
 		Reason:      req.Reason,
 		Note:        req.Note,
-		CreatedBy:   username,
+		CreatedBy:   createdBy,
 		Lines:       lines,
 	}
 

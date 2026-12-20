@@ -40,6 +40,7 @@ func (r *SalesReturnRepository) FindByID(ctx context.Context, id uint) (*salesre
 		}
 		return nil, err
 	}
+	r.populateCreatorNames(ctx, []*salesreturn.SalesReturn{&item})
 	return &item, nil
 }
 
@@ -71,6 +72,7 @@ func (r *SalesReturnRepository) FindByReturnNo(ctx context.Context, returnNo str
 		}
 		return nil, err
 	}
+	r.populateCreatorNames(ctx, []*salesreturn.SalesReturn{&item})
 	return &item, nil
 }
 
@@ -117,8 +119,36 @@ func (r *SalesReturnRepository) FindAll(ctx context.Context, query salesreturn.Q
 	if err != nil {
 		return nil, 0, err
 	}
+	ptrs := make([]*salesreturn.SalesReturn, len(items))
+	for i := range items {
+		ptrs[i] = &items[i]
+	}
+	r.populateCreatorNames(ctx, ptrs)
 
 	return items, total, nil
+}
+
+func (r *SalesReturnRepository) populateCreatorNames(ctx context.Context, items []*salesreturn.SalesReturn) {
+	ids := make([]uint, 0, len(items))
+	for _, item := range items {
+		if item != nil && item.CreatedBy != nil && *item.CreatedBy > 0 {
+			ids = append(ids, item.ID)
+		}
+	}
+	var names map[uint]string
+	if len(ids) > 0 {
+		names = fetchCreatorNamesByRowID(r.getDB(ctx), ctx, "sales_returns", ids)
+	}
+	for _, item := range items {
+		if item == nil {
+			continue
+		}
+		if name, ok := names[item.ID]; ok && name != "" {
+			item.CreatedByName = name
+		} else if item.CreatedByLegacy != "" {
+			item.CreatedByName = item.CreatedByLegacy
+		}
+	}
 }
 
 func (r *SalesReturnRepository) Update(ctx context.Context, ret *salesreturn.SalesReturn) error {

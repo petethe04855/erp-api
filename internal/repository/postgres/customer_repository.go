@@ -35,6 +35,7 @@ func (r *CustomerRepository) FindByID(ctx context.Context, id uint) (*customer.C
 		}
 		return nil, err
 	}
+	r.populateCreatorNames(ctx, []*customer.Customer{&c})
 	return &c, nil
 }
 
@@ -47,6 +48,7 @@ func (r *CustomerRepository) FindByCode(ctx context.Context, code string) (*cust
 		}
 		return nil, err
 	}
+	r.populateCreatorNames(ctx, []*customer.Customer{&c})
 	return &c, nil
 }
 
@@ -74,7 +76,15 @@ func (r *CustomerRepository) FindAll(ctx context.Context, q customer.Query) ([]c
 	offset := calcOffset(q.Page, q.Limit)
 
 	err := tx.Offset(offset).Limit(q.Limit).Order("id DESC").Find(&items).Error
-	return items, total, err
+	if err != nil {
+		return nil, 0, err
+	}
+	ptrs := make([]*customer.Customer, len(items))
+	for i := range items {
+		ptrs[i] = &items[i]
+	}
+	r.populateCreatorNames(ctx, ptrs)
+	return items, total, nil
 }
 
 func (r *CustomerRepository) Update(ctx context.Context, c *customer.Customer) error {
@@ -102,6 +112,31 @@ func (r *CustomerRepository) FindAllForWorkspace(ctx context.Context, q customer
 	if err := query.Offset(calcOffset(q.Page, q.Limit)).Limit(q.Limit).Order("id DESC").Find(&items).Error; err != nil {
 		return nil, 0, err
 	}
+	ptrs := make([]*customer.Customer, len(items))
+	for i := range items {
+		ptrs[i] = &items[i]
+	}
+	r.populateCreatorNames(ctx, ptrs)
 
 	return items, total, nil
+}
+
+func (r *CustomerRepository) populateCreatorNames(ctx context.Context, items []*customer.Customer) {
+	ids := make([]uint, 0, len(items))
+	for _, c := range items {
+		if c != nil && c.CreatedBy != nil && *c.CreatedBy > 0 {
+			ids = append(ids, c.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	names := fetchCreatorNamesByRowID(r.getDB(ctx), ctx, "customers", ids)
+	for _, c := range items {
+		if c != nil {
+			if name, ok := names[c.ID]; ok {
+				c.CreatedByName = name
+			}
+		}
+	}
 }

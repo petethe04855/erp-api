@@ -40,7 +40,7 @@ type CreateReturnInput struct {
 	ReturnDate  *time.Time              `json:"return_date"`
 	Reason      string                  `json:"reason"`
 	Note        string                  `json:"note"`
-	CreatedBy   string                  `json:"created_by"`
+	CreatedBy   *uint                   `json:"created_by"`
 	Lines       []CreateReturnLineInput `json:"lines"`
 }
 
@@ -392,6 +392,9 @@ func (u *salesReturnUsecase) Create(ctx context.Context, in CreateReturnInput) (
 	})
 	if err != nil {
 		return nil, err
+	}
+	if reloaded, err := u.returnRepo.FindByID(ctx, salesRet.ID); err == nil && reloaded != nil {
+		return reloaded, nil
 	}
 
 	return salesRet, nil

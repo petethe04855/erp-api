@@ -37,6 +37,7 @@ func (r *InvoiceRepository) FindByID(ctx context.Context, id uint) (*invoice.Inv
 		}
 		return nil, err
 	}
+	r.populateCreatorNames(ctx, []*invoice.Invoice{&inv})
 	return &inv, nil
 }
 
@@ -63,6 +64,7 @@ func (r *InvoiceRepository) FindByOrderID(ctx context.Context, orderID uint) (*i
 		}
 		return nil, err
 	}
+	r.populateCreatorNames(ctx, []*invoice.Invoice{&inv})
 	return &inv, nil
 }
 
@@ -77,6 +79,7 @@ func (r *InvoiceRepository) FindByOrderRef(ctx context.Context, orderID uint, or
 		}
 		return nil, err
 	}
+	r.populateCreatorNames(ctx, []*invoice.Invoice{&inv})
 	return &inv, nil
 }
 
@@ -89,6 +92,7 @@ func (r *InvoiceRepository) FindByInvoiceNo(ctx context.Context, no string) (*in
 		}
 		return nil, err
 	}
+	r.populateCreatorNames(ctx, []*invoice.Invoice{&inv})
 	return &inv, nil
 }
 
@@ -118,9 +122,37 @@ func (r *InvoiceRepository) FindAll(ctx context.Context, q invoice.Query) ([]inv
 	offset := calcOffset(q.Page, q.Limit)
 
 	err := tx.Offset(offset).Limit(q.Limit).Order("id DESC").Find(&items).Error
-	return items, total, err
+	if err != nil {
+		return nil, 0, err
+	}
+	ptrs := make([]*invoice.Invoice, len(items))
+	for i := range items {
+		ptrs[i] = &items[i]
+	}
+	r.populateCreatorNames(ctx, ptrs)
+	return items, total, nil
 }
 
 func (r *InvoiceRepository) Update(ctx context.Context, inv *invoice.Invoice) error {
 	return r.getDB(ctx).Save(inv).Error
+}
+
+func (r *InvoiceRepository) populateCreatorNames(ctx context.Context, items []*invoice.Invoice) {
+	ids := make([]uint, 0, len(items))
+	for _, inv := range items {
+		if inv != nil && inv.CreatedBy != nil && *inv.CreatedBy > 0 {
+			ids = append(ids, inv.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	names := fetchCreatorNamesByRowID(r.getDB(ctx), ctx, "invoices", ids)
+	for _, inv := range items {
+		if inv != nil {
+			if name, ok := names[inv.ID]; ok {
+				inv.CreatedByName = name
+			}
+		}
+	}
 }
