@@ -416,6 +416,7 @@ func RegisterRoutes(cfg Config) {
 	protected.Get("/goods-issues", cfg.WorkspaceHandler.GetGoodsIssues)
 	protected.Post("/goods-issues", can(perm.PageGoodsIssue, perm.Create), cfg.WorkspaceHandler.CreateGoodsIssue)
 	protected.Get("/goods-issues/:id", cfg.WorkspaceHandler.GetGoodsIssueByID)
+	protected.Post("/goods-issues/:id/void", can(perm.PageGoodsIssue, perm.Edit), cfg.WorkspaceHandler.VoidGoodsIssue)
 
 	// Booth point of sale: every bill takes its stock out of the inventory
 	// (warehouse 1) in one transaction; a void puts it back.

@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"strconv"
 
 	"chawy-erp-api/internal/domain/purchasing"
 	"chawy-erp-api/internal/domain/stock"
@@ -248,4 +249,44 @@ func (r *PurchasingRepository) FindGoodsIssueByID(ctx context.Context, id uint) 
 		return nil, err
 	}
 	return &m, nil
+}
+
+func (r *PurchasingRepository) FindGoodsIssueByIDForUpdate(ctx context.Context, id uint) (*stock.StockMovement, error) {
+	var m stock.StockMovement
+	err := r.getDB(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).First(&m, id).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &m, nil
+}
+
+func (r *PurchasingRepository) FindVoidedGoodsIssueIDs(ctx context.Context, ids []uint) (map[uint]bool, error) {
+	result := make(map[uint]bool)
+	if len(ids) == 0 {
+		return result, nil
+	}
+
+	refIDs := make([]string, len(ids))
+	for i, id := range ids {
+		refIDs[i] = strconv.FormatUint(uint64(id), 10)
+	}
+
+	var found []string
+	err := r.getDB(ctx).Model(&stock.StockMovement{}).
+		Where("type = ? AND reference_type = ? AND reference_id IN ?",
+			stock.MovementIn, purchasing.GoodsIssueVoidRefType, refIDs).
+		Pluck("reference_id", &found).Error
+	if err != nil {
+		return nil, err
+	}
+
+	for _, ref := range found {
+		if parsed, err := strconv.ParseUint(ref, 10, 64); err == nil {
+			result[uint(parsed)] = true
+		}
+	}
+	return result, nil
 }

@@ -245,3 +245,9 @@ func (u *purchasingUsecase) GetGoodsIssue(ctx context.Context, id uint) (*domain
 	}
 	return m, nil
 }
+
+// FindVoidedGoodsIssueIDs returns the set of goods-issue IDs that already have
+// a GOODS_ISSUE_VOID reversal movement.
+func (u *purchasingUsecase) FindVoidedGoodsIssueIDs(ctx context.Context, ids []uint) (map[uint]bool, error) {
+	return u.purchasingRepo.FindVoidedGoodsIssueIDs(ctx, ids)
+}

@@ -24,6 +24,7 @@ type wsPurchRepo struct {
 	pos            map[uint]*domainPurchasing.PurchaseOrder
 	nextPOID       uint
 	movements      []domainStock.StockMovement
+	voidedIDs      map[uint]bool
 	lastIssueQuery domainPurchasing.GoodsIssueQuery
 }
 
@@ -32,6 +33,7 @@ func newWSRepo() *wsPurchRepo {
 		fakePurchRepo: &fakePurchRepo{pos: map[uint]*domainPurchasing.PurchaseOrder{}},
 		suppliers:     map[string]*domainPurchasing.Supplier{},
 		pos:           map[uint]*domainPurchasing.PurchaseOrder{},
+		voidedIDs:     map[uint]bool{},
 		nextSupID:     1,
 		nextPOID:      1,
 	}
@@ -106,6 +108,20 @@ func (f *wsPurchRepo) FindGoodsIssueByID(ctx context.Context, id uint) (*domainS
 		}
 	}
 	return nil, nil
+}
+
+func (f *wsPurchRepo) FindGoodsIssueByIDForUpdate(ctx context.Context, id uint) (*domainStock.StockMovement, error) {
+	return f.FindGoodsIssueByID(ctx, id)
+}
+
+func (f *wsPurchRepo) FindVoidedGoodsIssueIDs(ctx context.Context, ids []uint) (map[uint]bool, error) {
+	res := make(map[uint]bool)
+	for _, id := range ids {
+		if f.voidedIDs[id] {
+			res[id] = true
+		}
+	}
+	return res, nil
 }
 
 // Creating a purchase order from the workspace screen resolves (or registers)
@@ -266,4 +282,86 @@ func TestListGoodsIssues_ClampsAndReturns(t *testing.T) {
 	require.True(t, errors.As(err, &appErr))
 	assert.Equal(t, 404, appErr.StatusCode)
 	assert.Equal(t, "Goods issue not found", appErr.Message)
+}
+
+func TestVoidGoodsIssue_RestoresStockAndRecordsReversal(t *testing.T) {
+	repo := newWSRepo()
+	repo.movements = []domainStock.StockMovement{
+		{
+			ID:            42,
+			SKUID:         100,
+			SKUCode:       "SKU-A",
+			WarehouseID:   1,
+			Type:          domainStock.MovementOut,
+			Quantity:      4,
+			ReferenceType: "Manual",
+			Note:          "wrong qty",
+		},
+	}
+	stockRepo := &fakeStockRepoP{stocks: map[uint]*domainStock.Stock{
+		100: {SKUID: 100, WarehouseID: 1, Quantity: 6, AvailableQty: 6},
+	}}
+	uc := usecasePurchasing.NewPurchasingUsecaseWithTx(nil, repo,
+		&fakeSKURepo{items: map[string]*domainSKU.SKU{}}, stockRepo, inlineTxMgrP{})
+
+	rev, err := uc.VoidGoodsIssue(context.Background(), 42, "คีย์จำนวนผิด")
+	require.NoError(t, err)
+	require.NotNil(t, rev)
+	assert.Equal(t, 10, stockRepo.stocks[100].Quantity)
+	assert.Equal(t, 10, stockRepo.stocks[100].AvailableQty)
+	assert.Equal(t, domainStock.MovementIn, rev.Type)
+	assert.Equal(t, 4, rev.Quantity)
+	assert.Equal(t, 6, rev.BeforeQty)
+	assert.Equal(t, 10, rev.AfterQty)
+	assert.Equal(t, domainPurchasing.GoodsIssueVoidRefType, rev.ReferenceType)
+	assert.Equal(t, "42", rev.ReferenceID)
+	assert.Contains(t, rev.Note, "คีย์จำนวนผิด")
+}
+
+func TestVoidGoodsIssue_RejectsNonManualAndDoubleVoid(t *testing.T) {
+	repo := newWSRepo()
+	repo.movements = []domainStock.StockMovement{
+		{
+			ID:            10,
+			SKUID:         100,
+			SKUCode:       "SKU-A",
+			WarehouseID:   1,
+			Type:          domainStock.MovementOut,
+			Quantity:      2,
+			ReferenceType: "BOOTH_SALE",
+		},
+		{
+			ID:            11,
+			SKUID:         100,
+			SKUCode:       "SKU-A",
+			WarehouseID:   1,
+			Type:          domainStock.MovementOut,
+			Quantity:      2,
+			ReferenceType: "MANUAL_ISSUE",
+		},
+	}
+	repo.voidedIDs[11] = true
+
+	stockRepo := &fakeStockRepoP{stocks: map[uint]*domainStock.Stock{
+		100: {SKUID: 100, WarehouseID: 1, Quantity: 10, AvailableQty: 10},
+	}}
+	uc := usecasePurchasing.NewPurchasingUsecaseWithTx(nil, repo,
+		&fakeSKURepo{items: map[string]*domainSKU.SKU{}}, stockRepo, inlineTxMgrP{})
+
+	// Non-manual movement must be rejected with 400
+	_, err := uc.VoidGoodsIssue(context.Background(), 10, "test")
+	var appErr *appErrors.AppError
+	require.True(t, errors.As(err, &appErr))
+	assert.Equal(t, 400, appErr.StatusCode)
+	assert.Equal(t, "GOODS_ISSUE_NOT_VOIDABLE", appErr.Code)
+
+	// Already-voided movement must be rejected with 409
+	_, err = uc.VoidGoodsIssue(context.Background(), 11, "test")
+	require.True(t, errors.As(err, &appErr))
+	assert.Equal(t, 409, appErr.StatusCode)
+	assert.Equal(t, "GOODS_ISSUE_ALREADY_VOIDED", appErr.Code)
+
+	// Stock must remain untouched
+	assert.Equal(t, 10, stockRepo.stocks[100].Quantity)
+	assert.Empty(t, stockRepo.movements)
 }

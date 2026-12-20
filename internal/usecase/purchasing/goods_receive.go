@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -557,6 +558,97 @@ func (u *purchasingUsecase) CreateGoodsIssue(ctx context.Context, in CreateGoods
 	}
 
 	return lastMovement, nil
+}
+
+// IsVoidableGoodsIssue reports whether an OUT stock movement was created as a
+// manual goods issue and can safely be voided from the Goods Issue screen.
+// Movements created by Sales Orders, Booth POS, Daily Stock-Out, CRM, or lot-allocated
+// shipments must be reversed from their own origin module.
+func IsVoidableGoodsIssue(m *domainStock.StockMovement) bool {
+	if m == nil || m.Type != domainStock.MovementOut || m.Quantity <= 0 || m.StockLotID != nil {
+		return false
+	}
+	switch strings.ToUpper(strings.TrimSpace(m.ReferenceType)) {
+	case "", "MANUAL_ISSUE", "MANUAL", "SHOPEE", "TIKTOK", "BOOTH":
+		return true
+	default:
+		return false
+	}
+}
+
+// VoidGoodsIssue reverses a manual goods issue by restoring stock and appending
+// an IN reversal movement in a single transaction, preserving the stock ledger.
+func (u *purchasingUsecase) VoidGoodsIssue(ctx context.Context, id uint, reason string) (*domainStock.StockMovement, error) {
+	var reversal *domainStock.StockMovement
+
+	run := func(txCtx context.Context) error {
+		m, err := u.purchasingRepo.FindGoodsIssueByIDForUpdate(txCtx, id)
+		if err != nil {
+			return err
+		}
+		if m == nil {
+			return appErrors.NewAppError("GOODS_ISSUE_NOT_FOUND", "ไม่พบใบเบิกสินค้าที่ต้องการยกเลิก", 404)
+		}
+		if !IsVoidableGoodsIssue(m) {
+			return appErrors.NewAppError("GOODS_ISSUE_NOT_VOIDABLE", "รายการนี้ไม่ได้มาจากการเบิกสินค้าด้วยมือ ไม่สามารถยกเลิกจากหน้านี้ได้", 400)
+		}
+
+		voidedMap, err := u.purchasingRepo.FindVoidedGoodsIssueIDs(txCtx, []uint{m.ID})
+		if err != nil {
+			return err
+		}
+		if voidedMap[m.ID] {
+			return appErrors.NewAppError("GOODS_ISSUE_ALREADY_VOIDED", "ใบเบิกสินค้านี้ถูกยกเลิกไปแล้ว", 409)
+		}
+
+		whID := m.WarehouseID
+		if whID == 0 {
+			whID = 1
+		}
+
+		stk, err := u.stockRepo.GetBySKUIDForUpdate(txCtx, m.SKUID, whID)
+		if err != nil {
+			return err
+		}
+		if stk == nil {
+			return appErrors.NewAppError("STOCK_NOT_FOUND", "ไม่พบข้อมูลสต็อกของสินค้านี้", 404)
+		}
+
+		beforeQty := stk.Quantity
+		updatedStk, err := u.stockRepo.UpdateQuantity(txCtx, m.SKUID, whID, m.Quantity)
+		if err != nil {
+			return err
+		}
+
+		note := fmt.Sprintf("ยกเลิกใบเบิก GI-%04d", m.ID)
+		if trimmed := strings.TrimSpace(reason); trimmed != "" {
+			note = fmt.Sprintf("%s: %s", note, trimmed)
+		}
+		if len([]rune(note)) > 250 {
+			note = string([]rune(note)[:250])
+		}
+
+		reversal = &domainStock.StockMovement{
+			SKUID:         m.SKUID,
+			SKUCode:       m.SKUCode,
+			WarehouseID:   whID,
+			Type:          domainStock.MovementIn,
+			Quantity:      m.Quantity,
+			BeforeQty:     beforeQty,
+			AfterQty:      updatedStk.Quantity,
+			ReferenceType: domainPurchasing.GoodsIssueVoidRefType,
+			ReferenceID:   strconv.FormatUint(uint64(m.ID), 10),
+			Note:          note,
+			CreatedAt:     time.Now(),
+		}
+		return u.stockRepo.CreateMovement(txCtx, reversal)
+	}
+
+	if err := u.withTx(ctx, run); err != nil {
+		return nil, err
+	}
+
+	return reversal, nil
 }
 
 // findSKUByCode resolves a SKU code case-insensitively (and ignoring
