@@ -21,13 +21,12 @@ import (
 	"gorm.io/gorm"
 )
 
-
 type CreateReturnLineInput struct {
-	SKU        string                    `json:"sku"`
-	Quantity   int                       `json:"quantity"`
+	SKU        string                     `json:"sku"`
+	Quantity   int                        `json:"quantity"`
 	Condition  domainReturn.ItemCondition `json:"condition"`
-	Restock    *bool                     `json:"restock"`
-	ReasonCode domainReturn.ReasonCode   `json:"reason_code"`
+	Restock    *bool                      `json:"restock"`
+	ReasonCode domainReturn.ReasonCode    `json:"reason_code"`
 	// EvidenceImages = URLs ของรูปยืนยันสภาพสินค้า (อัปโหลดแล้วผ่าน /upload/image)
 	EvidenceImages []string `json:"evidence_images"`
 	LotRef         string   `json:"lot_ref"`
@@ -149,7 +148,6 @@ func NewSalesReturnUsecase(
 		seqUsecase:  su,
 	}
 }
-
 
 func (u *salesReturnUsecase) withTransaction(ctx context.Context, fn func(txCtx context.Context) error) error {
 	if u.db != nil {
@@ -393,8 +391,10 @@ func (u *salesReturnUsecase) Create(ctx context.Context, in CreateReturnInput) (
 	if err != nil {
 		return nil, err
 	}
-	if reloaded, err := u.returnRepo.FindByID(ctx, salesRet.ID); err == nil && reloaded != nil {
-		return reloaded, nil
+	if salesRet.CreatedBy != nil && *salesRet.CreatedBy > 0 {
+		if reloaded, err := u.returnRepo.FindByID(ctx, salesRet.ID); err == nil && reloaded != nil {
+			return reloaded, nil
+		}
 	}
 
 	return salesRet, nil
