@@ -37,6 +37,7 @@ func (r *OrderRepository) FindByID(ctx context.Context, id uint) (*order.Order, 
 		}
 		return nil, err
 	}
+	r.populateCreatorNames(ctx, []*order.Order{&o})
 	return &o, nil
 }
 
@@ -93,7 +94,15 @@ func (r *OrderRepository) FindAll(ctx context.Context, q order.Query) ([]order.O
 	}
 
 	err := tx.Preload("Items").Offset(offset).Limit(q.Limit).Order("id DESC").Find(&items).Error
-	return items, total, err
+	if err != nil {
+		return nil, 0, err
+	}
+	ptrs := make([]*order.Order, len(items))
+	for i := range items {
+		ptrs[i] = &items[i]
+	}
+	r.populateCreatorNames(ctx, ptrs)
+	return items, total, nil
 }
 
 func (r *OrderRepository) UpdateStatus(ctx context.Context, id uint, status order.Status) error {
@@ -111,6 +120,7 @@ func (r *OrderRepository) FindByRef(ctx context.Context, ref string) (*order.Ord
 		}
 		return nil, err
 	}
+	r.populateCreatorNames(ctx, []*order.Order{&o})
 	return &o, nil
 }
 
@@ -162,9 +172,37 @@ func (r *OrderRepository) FindAllForSales(ctx context.Context, q order.SalesQuer
 	}
 
 	err := tx.Preload("Items").Offset(offset).Limit(q.Limit).Order("id DESC").Find(&items).Error
-	return items, total, err
+	if err != nil {
+		return nil, 0, err
+	}
+	ptrs := make([]*order.Order, len(items))
+	for i := range items {
+		ptrs[i] = &items[i]
+	}
+	r.populateCreatorNames(ctx, ptrs)
+	return items, total, nil
 }
 
 func (r *OrderRepository) Update(ctx context.Context, o *order.Order) error {
 	return r.getDB(ctx).Save(o).Error
+}
+
+func (r *OrderRepository) populateCreatorNames(ctx context.Context, items []*order.Order) {
+	ids := make([]uint, 0, len(items))
+	for _, o := range items {
+		if o != nil && o.CreatedBy != nil && *o.CreatedBy > 0 {
+			ids = append(ids, o.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	names := fetchCreatorNamesByRowID(r.getDB(ctx), ctx, "orders", ids)
+	for _, o := range items {
+		if o != nil {
+			if name, ok := names[o.ID]; ok {
+				o.CreatedByName = name
+			}
+		}
+	}
 }

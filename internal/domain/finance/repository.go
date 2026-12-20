@@ -52,6 +52,7 @@ type Repository interface {
 	CreateExpense(ctx context.Context, exp *Expense) error
 	UpdateExpense(ctx context.Context, exp *Expense) error
 	GetExpenseByID(ctx context.Context, id uint) (*Expense, error)
+	GetExpenseByIDForUpdate(ctx context.Context, id uint) (*Expense, error)
 	// GetExpenseByCode returns (nil, nil) when no expense has that code.
 	GetExpenseByCode(ctx context.Context, code string) (*Expense, error)
 	ListExpenses(ctx context.Context, filter ExpenseFilter) ([]Expense, int64, error)

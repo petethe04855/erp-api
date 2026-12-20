@@ -68,13 +68,15 @@ jobs:
         run: docker build -t erp-api:${GITHUB_SHA} .
 
       - name: Scan Docker image (Trivy)
-        uses: aquasecurity/trivy-action@0.30.0
-        with:
-          image-ref: erp-api:${GITHUB_SHA}
-          format: table
-          exit-code: "1"
-          ignore-unfixed: true
-          severity: CRITICAL
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:0.69.3 image \
+            --format table \
+            --exit-code 1 \
+            --ignore-unfixed \
+            --severity CRITICAL \
+            erp-api:${GITHUB_SHA}
 
       - name: Transfer image to VPS
         env:

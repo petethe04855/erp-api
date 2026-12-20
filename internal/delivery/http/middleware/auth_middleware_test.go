@@ -116,3 +116,18 @@ func TestRequirePermission(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, resp2.StatusCode)
 }
+
+func TestAuthMiddleware_NoCallbackOrWebhookSuffixBypass(t *testing.T) {
+	app := fiber.New()
+	app.Use(middleware.AuthMiddleware("test-secret", nil))
+	app.Get("/api/v1/skus/code/:code", func(c *fiber.Ctx) error {
+		return c.SendString("ok")
+	})
+
+	for _, path := range []string{"/api/v1/skus/code/callback", "/api/v1/skus/code/webhook"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		resp, err := app.Test(req)
+		assert.NoError(t, err)
+		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "path %s must require auth", path)
+	}
+}

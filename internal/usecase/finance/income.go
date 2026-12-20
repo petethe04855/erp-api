@@ -2,6 +2,7 @@ package finance
 
 import (
 	"context"
+	"math"
 	"strings"
 	"time"
 
@@ -14,7 +15,7 @@ import (
 // the category default ("รายได้อื่นๆ" instead of "ยอดขาย", which is not part of
 // the dashboard's income category enum).
 func (u *financeUsecase) CreateIncome(ctx context.Context, in CreateIncomeInput) (*domainFinance.Income, error) {
-	if in.Amount <= 0 {
+	if math.IsNaN(in.Amount) || math.IsInf(in.Amount, 0) || in.Amount <= 0 {
 		return nil, appErrors.NewAppError("INVALID_AMOUNT", "Income amount must be greater than zero", 400)
 	}
 

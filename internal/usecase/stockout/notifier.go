@@ -43,6 +43,11 @@ func (n *EmailNotifier) NotifyReview(b domainStockOut.Batch) {
 		return
 	}
 	n.async(func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				log.Printf("[PANIC] stock-out review notice: %v", rec)
+			}
+		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		users, err := n.users.FindAll(ctx)

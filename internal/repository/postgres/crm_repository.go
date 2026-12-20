@@ -194,11 +194,11 @@ func (r *CRMRepository) shopeeFiltered(ctx context.Context, query crm.ProvinceQu
 	db := r.handle(ctx).Model(&shopee.ShopeeOrder{}).
 		Joins("LEFT JOIN shopee_order_items ON shopee_order_items.order_id = shopee_orders.id")
 
-	// 1. Date Filter (order_date is a timestamp)
-	if from, err := time.Parse("2006-01-02", query.DateFrom); err == nil {
+	// 1. Date Filter (order_date is a timestamp in Asia/Bangkok)
+	if from, err := time.ParseInLocation("2006-01-02", query.DateFrom, bangkokLocation()); err == nil {
 		db = db.Where("shopee_orders.order_date >= ?", from)
 	}
-	if to, err := time.Parse("2006-01-02", query.DateTo); err == nil {
+	if to, err := time.ParseInLocation("2006-01-02", query.DateTo, bangkokLocation()); err == nil {
 		db = db.Where("shopee_orders.order_date < ?", to.AddDate(0, 0, 1))
 	}
 

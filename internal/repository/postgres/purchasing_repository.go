@@ -31,7 +31,7 @@ func (r *PurchasingRepository) CreateSupplier(ctx context.Context, s *purchasing
 
 func (r *PurchasingRepository) FindSupplierByID(ctx context.Context, id uint) (*purchasing.Supplier, error) {
 	var s purchasing.Supplier
-	err := r.db.WithContext(ctx).First(&s, id).Error
+	err := r.getDB(ctx).First(&s, id).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
@@ -45,11 +45,11 @@ func (r *PurchasingRepository) FindAllSuppliers(ctx context.Context, q purchasin
 	var items []purchasing.Supplier
 	var total int64
 
-	tx := r.db.WithContext(ctx).Model(&purchasing.Supplier{})
+	tx := r.getDB(ctx).Model(&purchasing.Supplier{})
 
 	if q.Search != "" {
-		pat := "%" + q.Search + "%"
-		tx = tx.Where("name ILIKE ? OR code ILIKE ? OR contact_person ILIKE ?", pat, pat, pat)
+		pat := likePattern(q.Search)
+		tx = tx.Where("name ILIKE ? ESCAPE '\\' OR code ILIKE ? ESCAPE '\\' OR contact_person ILIKE ? ESCAPE '\\'", pat, pat, pat)
 	}
 	if q.Status != "" {
 		tx = tx.Where("status = ?", q.Status)
@@ -59,21 +59,18 @@ func (r *PurchasingRepository) FindAllSuppliers(ctx context.Context, q purchasin
 		return nil, 0, err
 	}
 
-	offset := (q.Page - 1) * q.Limit
-	if offset < 0 {
-		offset = 0
-	}
+	offset := calcOffset(q.Page, q.Limit)
 
 	err := tx.Offset(offset).Limit(q.Limit).Order("id DESC").Find(&items).Error
 	return items, total, err
 }
 
 func (r *PurchasingRepository) UpdateSupplier(ctx context.Context, s *purchasing.Supplier) error {
-	return r.db.WithContext(ctx).Save(s).Error
+	return r.getDB(ctx).Save(s).Error
 }
 
 func (r *PurchasingRepository) DeleteSupplier(ctx context.Context, id uint) error {
-	return r.db.WithContext(ctx).Delete(&purchasing.Supplier{}, id).Error
+	return r.getDB(ctx).Delete(&purchasing.Supplier{}, id).Error
 }
 
 // Purchase Order

@@ -42,9 +42,11 @@ type OrderResponse struct {
 	CustomerName string              `json:"customer_name"`
 	Channel      string              `json:"channel"`
 	Status       string              `json:"status"`
-	TotalAmount  float64             `json:"total_amount"`
-	Note         string              `json:"note"`
-	Items        []OrderItemResponse `json:"items"`
+	TotalAmount   float64             `json:"total_amount"`
+	Note          string              `json:"note"`
+	CreatedBy     *uint               `json:"created_by,omitempty"`
+	CreatedByName string              `json:"created_by_name,omitempty"`
+	Items         []OrderItemResponse `json:"items"`
 	CreatedAt    string              `json:"created_at,omitempty"`
 	UpdatedAt    string              `json:"updated_at,omitempty"`
 }
@@ -77,9 +79,11 @@ func NewOrderResponse(o *domainOrder.Order) OrderResponse {
 		CustomerName: o.CustomerName,
 		Channel:      o.Channel,
 		Status:       string(o.Status),
-		TotalAmount:  o.TotalAmount,
-		Note:         o.Note,
-		Items:        items,
+		TotalAmount:   o.TotalAmount,
+		Note:          o.Note,
+		CreatedBy:     o.CreatedBy,
+		CreatedByName: o.CreatedByName,
+		Items:         items,
 	}
 	if !o.CreatedAt.IsZero() {
 		resp.CreatedAt = o.CreatedAt.Format(time.RFC3339)

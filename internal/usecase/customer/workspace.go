@@ -24,6 +24,7 @@ type WorkspaceCreateInput struct {
 	TaxID         string
 	Address       string
 	Logo          string
+	CreatedBy     *uint
 }
 
 // ListForWorkspace lists customers with the workspace search semantics; the
@@ -44,12 +45,18 @@ func (u *customerUsecase) CreateForWorkspace(ctx context.Context, in WorkspaceCr
 		Address:       in.Address,
 		Logo:          in.Logo,
 		Status:        "active",
+		CreatedBy:     in.CreatedBy,
 		CreatedAt:     time.Now(),
 		UpdatedAt:     time.Now(),
 	}
 
 	if err := u.repo.Create(ctx, c); err != nil {
 		return nil, err
+	}
+	if c.CreatedBy != nil && *c.CreatedBy > 0 {
+		if reloaded, err := u.repo.FindByID(ctx, c.ID); err == nil && reloaded != nil {
+			return reloaded, nil
+		}
 	}
 	return c, nil
 }

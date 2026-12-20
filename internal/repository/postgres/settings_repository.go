@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 
 	domainSettings "chawy-erp-api/internal/domain/settings"
 
@@ -164,6 +165,7 @@ func (r *settingsRepository) UpdateCompany(ctx context.Context, comp *domainSett
 	existing.InvoicePrefix = comp.InvoicePrefix
 	existing.SoPrefix = comp.SoPrefix
 	existing.LogoURL = comp.LogoURL
+	existing.DefaultReorderPoint = comp.DefaultReorderPoint
 
 	if err := r.db.WithContext(ctx).Save(&existing).Error; err != nil {
 		return nil, err
@@ -176,7 +178,7 @@ func (r *settingsRepository) UpdateSettings(ctx context.Context, s *domainSettin
 		// 1. Company
 		var comp domainSettings.CompanySettings
 		if err := tx.First(&comp).Error; err != nil {
-			if err == gorm.ErrRecordNotFound {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
 				comp = s.Company
 				if err := tx.Create(&comp).Error; err != nil {
 					return err
@@ -196,6 +198,7 @@ func (r *settingsRepository) UpdateSettings(ctx context.Context, s *domainSettin
 			comp.InvoicePrefix = s.Company.InvoicePrefix
 			comp.SoPrefix = s.Company.SoPrefix
 			comp.LogoURL = s.Company.LogoURL
+			comp.DefaultReorderPoint = s.Company.DefaultReorderPoint
 			if err := tx.Save(&comp).Error; err != nil {
 				return err
 			}
@@ -205,7 +208,7 @@ func (r *settingsRepository) UpdateSettings(ctx context.Context, s *domainSettin
 		// 2. Notifications
 		var notif domainSettings.NotificationSettings
 		if err := tx.First(&notif).Error; err != nil {
-			if err == gorm.ErrRecordNotFound {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
 				notif = s.Notifications
 				if err := tx.Create(&notif).Error; err != nil {
 					return err
@@ -229,7 +232,7 @@ func (r *settingsRepository) UpdateSettings(ctx context.Context, s *domainSettin
 		// 3. Modules
 		var mod domainSettings.ModuleSettings
 		if err := tx.First(&mod).Error; err != nil {
-			if err == gorm.ErrRecordNotFound {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
 				mod = s.Modules
 				if err := tx.Create(&mod).Error; err != nil {
 					return err
@@ -238,8 +241,9 @@ func (r *settingsRepository) UpdateSettings(ctx context.Context, s *domainSettin
 				return err
 			}
 		} else {
+			existingID := mod.ID
 			mod = s.Modules
-			mod.ID = 1
+			mod.ID = existingID
 			if err := tx.Save(&mod).Error; err != nil {
 				return err
 			}
@@ -249,7 +253,7 @@ func (r *settingsRepository) UpdateSettings(ctx context.Context, s *domainSettin
 		// 4. Live Payroll
 		var payroll domainSettings.LivePayrollSettings
 		if err := tx.First(&payroll).Error; err != nil {
-			if err == gorm.ErrRecordNotFound {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
 				payroll = s.LivePayroll
 				if err := tx.Create(&payroll).Error; err != nil {
 					return err

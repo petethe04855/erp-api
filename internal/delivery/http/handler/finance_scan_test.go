@@ -27,6 +27,8 @@ func TestValidateSlipFile(t *testing.T) {
 		{"jpeg", "slip.jpeg", jpegBytes, "image/jpeg", ""},
 		{"png", "slip.png", pngBytes, "image/png", ""},
 		{"webp", "slip.webp", []byte("RIFF\x00\x00\x00\x00WEBPVP8 "), "image/webp", ""},
+		{"fake png (html)", "slip.png", []byte("<html><script>alert(1)</script></html>"), "", errSlipBadType},
+		{"mismatched jpg as png", "slip.png", jpegBytes, "", errSlipBadType},
 		{"too large", "big.pdf", append(append([]byte{}, realPDF...), bytes.Repeat([]byte{0}, maxSlipFileSize)...), "", errSlipTooLarge},
 	}
 

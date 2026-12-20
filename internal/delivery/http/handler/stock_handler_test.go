@@ -33,7 +33,7 @@ func (m *mockStockUsecase) ListStockBySKU(ctx context.Context, query domainStock
 func (m *mockStockUsecase) AdjustStock(ctx context.Context, input usecaseStock.AdjustInput) (*domainStock.Stock, error) {
 	return nil, nil
 }
-func (m *mockStockUsecase) AdjustBySKU(ctx context.Context, skuRepo usecaseStock.SKUResolver, input usecaseStock.AdjustBySKUInput) error {
+func (m *mockStockUsecase) AdjustBySKU(ctx context.Context, input usecaseStock.AdjustBySKUInput) error {
 	return nil
 }
 func (m *mockStockUsecase) GetMovements(ctx context.Context, skuID uint, page, limit int) ([]domainStock.StockMovement, int64, error) {

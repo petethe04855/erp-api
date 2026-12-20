@@ -60,15 +60,15 @@ func (h *CRMIntegrationHandler) SearchSKUs(c *fiber.Ctx) error {
 	}
 	page, _ := strconv.Atoi(c.Query("page", "1"))
 	limit, _ := strconv.Atoi(c.Query("limit", "20"))
-	items, total, err := h.uc.SearchSKUs(c.UserContext(), c.Query("search"), warehouse, page, limit)
-	if err != nil {
-		return h.fail(c, err)
-	}
 	if page < 1 {
 		page = 1
 	}
 	if limit < 1 || limit > 100 {
 		limit = 20
+	}
+	items, total, err := h.uc.SearchSKUs(c.UserContext(), c.Query("search"), warehouse, page, limit)
+	if err != nil {
+		return h.fail(c, err)
 	}
 	return response.List(c, items, page, limit, total)
 }

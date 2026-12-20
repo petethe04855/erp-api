@@ -40,6 +40,11 @@ func (h *CustomerHandler) Create(c *fiber.Ctx) error {
 		taxID = req.TaxIDAlt
 	}
 
+	var createdBy *uint
+	if uid, ok := c.Locals("userID").(uint); ok && uid > 0 {
+		createdBy = &uid
+	}
+
 	result, err := h.usecase.Create(c.Context(), usecaseCustomer.CreateInput{
 		Code:          req.Code,
 		Name:          req.Name,
@@ -51,6 +56,7 @@ func (h *CustomerHandler) Create(c *fiber.Ctx) error {
 		TaxID:         taxID,
 		Logo:          req.Logo,
 		Channel:       req.Channel,
+		CreatedBy:     createdBy,
 	})
 	if err != nil {
 		return err

@@ -160,9 +160,11 @@ func (u *formulaUsecase) calculateAvailableSets(ctx context.Context, items []dom
 			}
 		}
 
-		sets := availQty / itm.Qty
-		if minSets == -1 || sets < minSets {
-			minSets = sets
+		if itm.Qty > 0 {
+			sets := availQty / itm.Qty
+			if minSets == -1 || sets < minSets {
+				minSets = sets
+			}
 		}
 
 		itemResponses[i] = FormulaItemResponse{

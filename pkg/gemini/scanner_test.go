@@ -71,6 +71,9 @@ func TestScanReceipt_MissingKey(t *testing.T) {
 }
 
 func TestScanUserUploadedSlip(t *testing.T) {
+	if os.Getenv("RUN_LIVE_GEMINI_TESTS") != "1" {
+		t.Skip("set RUN_LIVE_GEMINI_TESTS=1 to run live Gemini API test")
+	}
 	imgPath := `C:\Users\pete\.gemini\antigravity-ide\brain\fb80fe34-b4ab-4563-bee9-38daf0395055\.user_uploaded\media_1792850348037.png`
 	imgBytes, err := os.ReadFile(imgPath)
 	if err != nil {

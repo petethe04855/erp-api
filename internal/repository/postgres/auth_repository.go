@@ -5,9 +5,12 @@ import (
 	"errors"
 
 	"chawy-erp-api/internal/domain/auth"
+	"chawy-erp-api/pkg/database"
 
 	"gorm.io/gorm"
 )
+
+const authBootstrapLockID int64 = 0x617574685f626f6f
 
 type AuthRepository struct {
 	db *gorm.DB
@@ -17,9 +20,13 @@ func NewAuthRepository(db *gorm.DB) auth.Repository {
 	return &AuthRepository{db: db}
 }
 
+func (r *AuthRepository) getDB(ctx context.Context) *gorm.DB {
+	return database.GetDBFromContext(ctx, r.db)
+}
+
 func (r *AuthRepository) FindByEmail(ctx context.Context, email string) (*auth.User, error) {
 	var user auth.User
-	err := r.db.WithContext(ctx).Where("email = ?", email).First(&user).Error
+	err := r.getDB(ctx).Where("email = ?", email).First(&user).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
@@ -31,7 +38,7 @@ func (r *AuthRepository) FindByEmail(ctx context.Context, email string) (*auth.U
 
 func (r *AuthRepository) FindByID(ctx context.Context, id uint) (*auth.User, error) {
 	var user auth.User
-	err := r.db.WithContext(ctx).First(&user, id).Error
+	err := r.getDB(ctx).First(&user, id).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
@@ -42,15 +49,19 @@ func (r *AuthRepository) FindByID(ctx context.Context, id uint) (*auth.User, err
 }
 
 func (r *AuthRepository) Create(ctx context.Context, user *auth.User) error {
-	return r.db.WithContext(ctx).Create(user).Error
+	return r.getDB(ctx).Create(user).Error
 }
 
 func (r *AuthRepository) CreateWithBootstrapRole(ctx context.Context, user *auth.User) (string, error) {
 	var assignedRole string
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Acquire transaction-level lock or count inside tx
+	err := r.getDB(ctx).Transaction(func(tx *gorm.DB) error {
+		if tx.Dialector.Name() == "postgres" {
+			if err := tx.Exec("SELECT pg_advisory_xact_lock(?)", authBootstrapLockID).Error; err != nil {
+				return err
+			}
+		}
+
 		var count int64
-		// Query with locking if supported, or count inside tx
 		if err := tx.Model(&auth.User{}).Count(&count).Error; err != nil {
 			return err
 		}
@@ -71,7 +82,7 @@ func (r *AuthRepository) CreateWithBootstrapRole(ctx context.Context, user *auth
 // flag for per-request authorization checks (FULL-03).
 func (r *AuthRepository) FindActiveUserRole(ctx context.Context, userID uint) (string, bool, error) {
 	var user auth.User
-	err := r.db.WithContext(ctx).Select("role", "is_active").First(&user, userID).Error
+	err := r.getDB(ctx).Select("role", "is_active").First(&user, userID).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return "", false, nil
@@ -83,7 +94,7 @@ func (r *AuthRepository) FindActiveUserRole(ctx context.Context, userID uint) (s
 
 func (r *AuthRepository) FindActiveUserStatus(ctx context.Context, userID uint) (string, bool, bool, error) {
 	var user auth.User
-	err := r.db.WithContext(ctx).Select("role", "is_active", "must_reset_password").First(&user, userID).Error
+	err := r.getDB(ctx).Select("role", "is_active", "must_reset_password").First(&user, userID).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return "", false, false, nil
@@ -95,7 +106,7 @@ func (r *AuthRepository) FindActiveUserStatus(ctx context.Context, userID uint) 
 
 func (r *AuthRepository) ExistsByEmail(ctx context.Context, email string) (bool, error) {
 	var count int64
-	err := r.db.WithContext(ctx).Model(&auth.User{}).Where("email = ?", email).Count(&count).Error
+	err := r.getDB(ctx).Model(&auth.User{}).Where("email = ?", email).Count(&count).Error
 	if err != nil {
 		return false, err
 	}
@@ -104,24 +115,24 @@ func (r *AuthRepository) ExistsByEmail(ctx context.Context, email string) (bool,
 
 func (r *AuthRepository) Count(ctx context.Context) (int64, error) {
 	var count int64
-	err := r.db.WithContext(ctx).Model(&auth.User{}).Count(&count).Error
+	err := r.getDB(ctx).Model(&auth.User{}).Count(&count).Error
 	return count, err
 }
 
 func (r *AuthRepository) FindAll(ctx context.Context) ([]*auth.User, error) {
 	var users []*auth.User
-	err := r.db.WithContext(ctx).Order("id asc").Find(&users).Error
+	err := r.getDB(ctx).Order("id asc").Find(&users).Error
 	return users, err
 }
 
 func (r *AuthRepository) Update(ctx context.Context, user *auth.User) error {
-	return r.db.WithContext(ctx).Save(user).Error
+	return r.getDB(ctx).Save(user).Error
 }
 
 func (r *AuthRepository) UpdateStatus(ctx context.Context, id uint, isActive bool) error {
-	return r.db.WithContext(ctx).Model(&auth.User{}).Where("id = ?", id).Update("is_active", isActive).Error
+	return r.getDB(ctx).Model(&auth.User{}).Where("id = ?", id).Update("is_active", isActive).Error
 }
 
 func (r *AuthRepository) Delete(ctx context.Context, id uint) error {
-	return r.db.WithContext(ctx).Delete(&auth.User{}, id).Error
+	return r.getDB(ctx).Delete(&auth.User{}, id).Error
 }

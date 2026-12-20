@@ -220,7 +220,11 @@ func (h *PurchasingHandler) ReceiveGoods(c *fiber.Ctx) error {
 	}
 
 	var req dto.ReceiveGoodsRequest
-	_ = c.BodyParser(&req)
+	if len(c.Body()) > 0 {
+		if err := c.BodyParser(&req); err != nil {
+			return response.BadRequest(c, "Invalid request body")
+		}
+	}
 	if req.WarehouseID == 0 {
 		req.WarehouseID = 1
 	}

@@ -31,6 +31,8 @@ type InvoiceResponse struct {
 	PaymentMethod string   `json:"payment_method,omitempty"`
 	DueDate       *string  `json:"due_date,omitempty"`
 	PaidAt        *string  `json:"paid_at,omitempty"`
+	CreatedBy     *uint    `json:"created_by,omitempty"`
+	CreatedByName string   `json:"created_by_name,omitempty"`
 	CreatedAt     string   `json:"created_at,omitempty"`
 	UpdatedAt     string   `json:"updated_at,omitempty"`
 }
@@ -50,6 +52,8 @@ func NewInvoiceResponse(inv *domainInvoice.Invoice) InvoiceResponse {
 		PaidAmount:    inv.PaidAmount,
 		Status:        string(inv.Status),
 		PaymentMethod: inv.PaymentMethod,
+		CreatedBy:     inv.CreatedBy,
+		CreatedByName: inv.CreatedByName,
 	}
 	if inv.DueDate != nil && !inv.DueDate.IsZero() {
 		d := inv.DueDate.Format(time.RFC3339)

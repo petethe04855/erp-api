@@ -130,6 +130,17 @@ func RegisterRoutes(cfg Config) {
 		crmIntegration.Post("/goods-issues", cfg.CRMIntegrationHandler.CreateGoodsIssue)
 	}
 
+	// Public TikTok Webhook & OAuth Callback (No JWT required) — registered
+	// before protected so AuthMiddleware does not intercept them.
+	if cfg.TikTokHandler != nil {
+		api.Get("/integrations/tiktok/callback", cfg.TikTokHandler.Callback)
+		api.Post("/integrations/tiktok/webhook", cfg.TikTokHandler.ReceiveWebhook)
+
+		// Compatibility aliases for /api/tiktok/callback and /api/tiktok/webhook
+		cfg.App.Get("/api/tiktok/callback", cfg.TikTokHandler.Callback)
+		cfg.App.Post("/api/tiktok/webhook", cfg.TikTokHandler.ReceiveWebhook)
+	}
+
 	// Protected Routes Group
 	protected := api.Group("/", middleware.AuthMiddleware(cfg.JWTSecret, cfg.UserStatusLoader))
 
@@ -439,14 +450,6 @@ func RegisterRoutes(cfg Config) {
 		protected.Get("/stock/summary", can(perm.PageStockOut, perm.View), cfg.StockOutHandler.Summary)
 		protected.Get("/stock/stream", can(perm.PageStockOut, perm.View), cfg.StockOutHandler.Stream)
 	}
-
-	// Public TikTok Webhook & OAuth Callback (No JWT required)
-	api.Get("/integrations/tiktok/callback", cfg.TikTokHandler.Callback)
-	api.Post("/integrations/tiktok/webhook", cfg.TikTokHandler.ReceiveWebhook)
-
-	// Compatibility aliases for /api/tiktok/callback and /api/tiktok/webhook
-	cfg.App.Get("/api/tiktok/callback", cfg.TikTokHandler.Callback)
-	cfg.App.Post("/api/tiktok/webhook", cfg.TikTokHandler.ReceiveWebhook)
 
 	// Protected TikTok Integration Routes
 	tiktok := protected.Group("/integrations/tiktok")

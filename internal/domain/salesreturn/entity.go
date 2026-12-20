@@ -108,7 +108,9 @@ type SalesReturn struct {
 	Subtotal           float64           `json:"subtotal" gorm:"type:numeric(12,2);default:0"`
 	VatAdjust          float64           `json:"vat_adjust" gorm:"type:numeric(12,2);default:0"`
 	NetAmount          float64           `json:"net_amount" gorm:"type:numeric(12,2);default:0"`
-	CreatedBy          string            `json:"created_by" gorm:"size:100"`
+	CreatedBy          *uint             `json:"created_by" gorm:"column:created_by;index"`
+	CreatedByLegacy    string            `json:"-" gorm:"column:created_by_legacy;size:100"`
+	CreatedByName      string            `json:"created_by_name" gorm:"-"`
 	ApprovedBy         string            `json:"approved_by" gorm:"size:100"`
 	CompletedBy        string            `json:"completed_by" gorm:"size:100"`
 	Lines              []SalesReturnLine `json:"lines" gorm:"foreignKey:ReturnID"`

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -34,8 +35,12 @@ func NewConnection(cfg *config.Config) (*gorm.DB, error) {
 		)
 	}
 
+	logLevel := logger.Info
+	if cfg.Environment == "production" {
+		logLevel = logger.Warn
+	}
 	gormConfig := &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Info),
+		Logger: logger.Default.LogMode(logLevel),
 	}
 
 	db, err := gorm.Open(postgres.Open(dsn), gormConfig)
@@ -95,6 +100,9 @@ func createDatabase(cfg *config.Config) error {
 	targetDB := cfg.DBName
 	if targetDB == "" {
 		targetDB = "chawy_erp_v2"
+	}
+	if !regexp.MustCompile(`^[a-zA-Z0-9_-]+$`).MatchString(targetDB) {
+		return fmt.Errorf("invalid database name %q", targetDB)
 	}
 
 	if err := tempDB.Exec(fmt.Sprintf(`CREATE DATABASE "%s"`, targetDB)).Error; err != nil {

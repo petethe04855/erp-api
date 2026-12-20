@@ -3,6 +3,7 @@ package stock
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	domainSKU "chawy-erp-api/internal/domain/sku"
@@ -27,15 +28,15 @@ type Usecase interface {
 	ListStock(ctx context.Context, query domainStock.Query) ([]domainStock.Stock, int64, error)
 	ListStockBySKU(ctx context.Context, query domainStock.StockBySKUQuery) ([]domainStock.StockBySKU, int64, error)
 	AdjustStock(ctx context.Context, input AdjustInput) (*domainStock.Stock, error)
-	// AdjustBySKU applies multi-line physical-count adjustments keyed by SKU
-	// code (skuRepo resolves codes; wired separately to avoid an import cycle).
-	AdjustBySKU(ctx context.Context, skuRepo SKUResolver, input AdjustBySKUInput) error
+	// AdjustBySKU applies multi-line physical-count adjustments keyed by SKU code.
+	AdjustBySKU(ctx context.Context, input AdjustBySKUInput) error
 	GetMovements(ctx context.Context, skuID uint, page, limit int) ([]domainStock.StockMovement, int64, error)
 }
 
 type stockUsecase struct {
-	repo  domainStock.Repository
-	txMgr database.TxManager
+	repo    domainStock.Repository
+	skuRepo SKUResolver
+	txMgr   database.TxManager
 }
 
 func NewStockUsecase(repo domainStock.Repository) Usecase {
@@ -46,6 +47,11 @@ func NewStockUsecase(repo domainStock.Repository) Usecase {
 // and their movement records commit atomically (FULL-08).
 func NewStockUsecaseWithTx(repo domainStock.Repository, txMgr database.TxManager) Usecase {
 	return &stockUsecase{repo: repo, txMgr: txMgr}
+}
+
+// NewStockUsecaseWithDeps wires the stock repository, SKU resolver, and transaction manager.
+func NewStockUsecaseWithDeps(repo domainStock.Repository, skuRepo SKUResolver, txMgr database.TxManager) Usecase {
+	return &stockUsecase{repo: repo, skuRepo: skuRepo, txMgr: txMgr}
 }
 
 func (u *stockUsecase) GetStock(ctx context.Context, skuID, warehouseID uint) (*domainStock.Stock, error) {
@@ -217,19 +223,28 @@ type AdjustBySKUInput struct {
 // counted quantity becomes the new on-hand quantity (never below reserved),
 // an ADJUST movement records the delta, and missing stock rows are
 // initialized. All lines commit together or not at all.
-func (u *stockUsecase) AdjustBySKU(ctx context.Context, skuRepo SKUResolver, input AdjustBySKUInput) error {
+func (u *stockUsecase) AdjustBySKU(ctx context.Context, input AdjustBySKUInput) error {
+	if u.skuRepo == nil {
+		return appErrors.NewAppError("SKU_RESOLVER_MISSING", "SKU resolver is not configured", 500)
+	}
 	if len(input.Items) == 0 {
 		return appErrors.NewAppError("EMPTY_ADJUSTMENT", "Items cannot be empty", 400)
 	}
 
 	run := func(ctx context.Context) error {
-		for _, line := range input.Items {
+		sortedLines := make([]AdjustBySKULine, len(input.Items))
+		copy(sortedLines, input.Items)
+		sort.Slice(sortedLines, func(i, j int) bool {
+			return strings.ToUpper(strings.TrimSpace(sortedLines[i].SKU)) < strings.ToUpper(strings.TrimSpace(sortedLines[j].SKU))
+		})
+
+		for _, line := range sortedLines {
 			if line.ActualQty < 0 {
 				return appErrors.NewAppError("INVALID_QUANTITY",
 					fmt.Sprintf("actual quantity for SKU %s cannot be negative (%d)", line.SKU, line.ActualQty), 400)
 			}
 			skuCode := strings.ToUpper(strings.TrimSpace(line.SKU))
-			s, err := skuRepo.FindBySKU(ctx, skuCode)
+			s, err := u.skuRepo.FindBySKU(ctx, skuCode)
 			if err != nil {
 				return fmt.Errorf("failed to resolve SKU %s: %w", line.SKU, err)
 			}
