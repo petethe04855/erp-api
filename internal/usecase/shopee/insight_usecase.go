@@ -327,34 +327,48 @@ func pct(part, whole float64) float64 {
 	return round2(part / whole * 100)
 }
 
-// mainProduct labels an order by its biggest category: freeze-dried (named by
-// the set size of its biggest freeze-dried line), the fishing rod, or the rest.
+// mainProduct labels an order by the journey category with the highest net
+// sales (freeze-dried set size, fishing rod, or toy/other), matching
+// build_chawy_data.py's journey_cat aggregation.
 func mainProduct(o *iOrder) string {
-	var fd, rod, other float64
-	bestFD, bestSet := -1.0, 1
+	totals := map[string]float64{}
+	var cats []string
+	var fallback string
 	for _, l := range o.lines {
+		var cat string
 		switch {
 		case l.fd:
-			fd += l.sales
-			if l.sales > bestFD {
-				bestFD, bestSet = l.sales, l.set
-			}
+			cat = BagsLabel(l.set)
 		case l.rod:
-			rod += l.sales
+			cat = MainFishingRod
 		default:
-			other += l.sales
+			cat = MainToyOrOther
 		}
+		if fallback == "" && l.fd {
+			fallback = cat
+		}
+		if !l.paid {
+			continue
+		}
+		if _, seen := totals[cat]; !seen {
+			cats = append(cats, cat)
+		}
+		totals[cat] += l.sales
 	}
-	switch {
-	case fd > 0 && fd >= rod && fd >= other:
-		return BagsLabel(bestSet)
-	case rod > 0 && rod >= other:
-		return MainFishingRod
-	case fd == 0 && rod == 0 && other == 0 && bestFD >= 0:
-		return BagsLabel(bestSet) // freebie-only order of a freeze-dried line
-	default:
+	if len(cats) == 0 {
+		if fallback != "" {
+			return fallback
+		}
 		return MainToyOrOther
 	}
+	best := cats[0]
+	bestSales := totals[best]
+	for _, cat := range cats[1:] {
+		if s := totals[cat]; s > bestSales || (s == bestSales && journeyNodeRank(cat) < journeyNodeRank(best)) {
+			best, bestSales = cat, s
+		}
+	}
+	return best
 }
 
 // ---- endpoints ----
@@ -498,7 +512,10 @@ func (u *insightUsecase) Products(ctx context.Context, rng InsightRange) (*Insig
 	return res, nil
 }
 
-var bagBuckets = []string{"1", "2", "3", "4", "5", "6–9", "10", "11+"}
+var (
+	standardSetSizes = []int{1, 3, 5, 10}
+	bagBuckets       = []string{"1", "2", "3", "4", "5", "6–9", "10", "11+"}
+)
 
 func bagBucket(n int) string {
 	switch {
@@ -553,10 +570,9 @@ func (u *insightUsecase) Sets(ctx context.Context, rng InsightRange) (*InsightSe
 			buckets[b].Sales += o.sales
 		}
 	}
-	for s := range sizes {
-		res.SetSizes = append(res.SetSizes, s)
+	if len(sizes) > 0 {
+		res.SetSizes = append([]int(nil), standardSetSizes...)
 	}
-	sort.Ints(res.SetSizes)
 	for _, m := range rng.Months {
 		for _, s := range res.SetSizes {
 			row := InsightMonthSet{Month: m, Set: s}

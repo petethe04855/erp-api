@@ -3,6 +3,7 @@ package shopee_test
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -141,17 +142,18 @@ func TestInsightSets(t *testing.T) {
 	s, err := uc.Sets(context.Background(), insightRange(t))
 	require.NoError(t, err)
 
-	assert.Equal(t, []int{1, 3, 5}, s.SetSizes)
+	assert.Equal(t, []int{1, 3, 5, 10}, s.SetSizes)
 	assert.Equal(t, 0, s.UnresolvedLines)
 	got := map[string]usecaseShopee.InsightMonthSet{}
 	for _, r := range s.MonthlySets {
-		got[r.Month+"/"+string(rune('0'+r.Set))] = r
+		got[r.Month+"/"+strconv.Itoa(r.Set)] = r
 	}
-	assert.Len(t, s.MonthlySets, 9)
+	assert.Len(t, s.MonthlySets, 12)
 	assert.Equal(t, 2, got["2026-01/1"].SetsSold)
 	assert.Equal(t, 200.0, got["2026-01/1"].Sales)
 	assert.Equal(t, 1, got["2026-02/3"].SetsSold)
 	assert.Equal(t, 500.0, got["2026-03/5"].Sales)
+	assert.Equal(t, 0, got["2026-03/10"].SetsSold)
 
 	bags := map[string]usecaseShopee.InsightBagsBucket{}
 	for _, b := range s.BagsPerOrder {
@@ -200,6 +202,23 @@ func TestInsightJourney(t *testing.T) {
 
 	_, err = uc.Journey(context.Background(), insightRange(t), 9)
 	assert.Error(t, err)
+}
+
+func TestInsightJourneyCompetesBySetSize(t *testing.T) {
+	// Order has two separate FD set sizes (1 bag = 100, 3 bags = 120) and a fishing rod = 150.
+	// Per build_chawy_data.py's journey_cat, each FD set size competes on its own net sales,
+	// so the fishing rod (150) wins over 3 bags (120) and 1 bag (100).
+	repo := fakeInsightRepo{lines: []domainShopee.InsightLine{
+		{OrderID: "M1", OrderDate: at(2026, 1, 10), BuyerUsername: "u1", ProductName: "อกไก่ฟรีซดราย", VariationName: "1 ถุง", Qty: 1, SalePrice: 100},
+		{OrderID: "M1", OrderDate: at(2026, 1, 10), BuyerUsername: "u1", ProductName: "[โปร 3 ถุง] ฟรีซดราย", Qty: 1, SalePrice: 120},
+		{OrderID: "M1", OrderDate: at(2026, 1, 10), BuyerUsername: "u1", ProductName: "ไม้ตกแมว ขนนก", Qty: 1, SalePrice: 150},
+	}}
+	uc := usecaseShopee.NewInsightUsecase(repo)
+	j, err := uc.Journey(context.Background(), insightRange(t), 2)
+	require.NoError(t, err)
+	assert.Equal(t, []usecaseShopee.InsightJourneyLink{
+		{FromOrder: 1, From: usecaseShopee.MainFishingRod, ToOrder: 2, To: usecaseShopee.JourneyStopNode, Customers: 1},
+	}, j.Links)
 }
 
 // No insight response may carry a buyer's username.
