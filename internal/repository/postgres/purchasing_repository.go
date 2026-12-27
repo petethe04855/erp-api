@@ -290,3 +290,13 @@ func (r *PurchasingRepository) FindVoidedGoodsIssueIDs(ctx context.Context, ids 
 	}
 	return result, nil
 }
+
+func (r *PurchasingRepository) UpdateGoodsIssueMetadata(ctx context.Context, id uint, refType, refID, note string) error {
+	return r.getDB(ctx).Model(&stock.StockMovement{}).
+		Where("id = ?", id).
+		Updates(map[string]interface{}{
+			"reference_type": refType,
+			"reference_id":   refID,
+			"note":           note,
+		}).Error
+}

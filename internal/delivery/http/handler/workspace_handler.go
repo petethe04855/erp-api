@@ -1654,6 +1654,59 @@ func (h *WorkspaceHandler) CreateGoodsIssue(c *fiber.Ctx) error {
 	}, "Goods issued successfully")
 }
 
+func (h *WorkspaceHandler) UpdateGoodsIssue(c *fiber.Ctx) error {
+	id, err := strconv.ParseUint(c.Params("id"), 10, 32)
+	if err != nil {
+		return response.BadRequest(c, "Invalid goods issue ID")
+	}
+
+	var req struct {
+		SKU      string `json:"sku"`
+		Qty      int    `json:"qty"`
+		Reason   string `json:"reason"`
+		Channel  string `json:"channel"`
+		OrderRef string `json:"orderRef"`
+	}
+	if err := c.BodyParser(&req); err != nil {
+		return response.BadRequest(c, "Invalid request body")
+	}
+	if strings.TrimSpace(req.SKU) == "" || req.Qty <= 0 {
+		return response.BadRequest(c, "SKU and positive quantity are required")
+	}
+
+	movement, reissued, err := h.purchasingUsecase.UpdateGoodsIssue(c.Context(), uint(id), usecasePurchasing.UpdateGoodsIssueInput{
+		SKU:      req.SKU,
+		Qty:      req.Qty,
+		Reason:   req.Reason,
+		Channel:  req.Channel,
+		OrderRef: req.OrderRef,
+	})
+	if err != nil {
+		if appErr := asAppError(err); appErr != nil {
+			return respondAppError(c, appErr)
+		}
+		return response.BadRequest(c, "Failed to update goods issue: "+err.Error())
+	}
+
+	msg := "Goods issue updated"
+	if reissued {
+		msg = "Goods issue reissued with updated stock"
+	}
+	return response.OK(c, IssueRecord{
+		ID:       movement.ID,
+		Code:     fmt.Sprintf("GI-%s-%04d", movement.CreatedAt.Format("2006-01-02"), movement.ID),
+		SKU:      movement.SKUCode,
+		SKUName:  movement.SKUCode,
+		Qty:      movement.Quantity,
+		Reason:   movement.Note,
+		Date:     movement.CreatedAt.Format("2006-01-02"),
+		Channel:  formatMovementChannel(movement.ReferenceType, movement.ReferenceID),
+		OrderRef: movement.ReferenceID,
+		Status:   "ACTIVE",
+		CanVoid:  usecasePurchasing.IsVoidableGoodsIssue(movement),
+	}, msg)
+}
+
 func (h *WorkspaceHandler) VoidGoodsIssue(c *fiber.Ctx) error {
 	id, err := strconv.ParseUint(c.Params("id"), 10, 32)
 	if err != nil {

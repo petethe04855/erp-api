@@ -179,8 +179,13 @@ func (f *fakePurchRepo) FindVoidedGoodsIssueIDs(ctx context.Context, ids []uint)
 	return map[uint]bool{}, nil
 }
 
+func (f *fakePurchRepo) UpdateGoodsIssueMetadata(ctx context.Context, id uint, refType, refID, note string) error {
+	return nil
+}
+
 type fakeStockRepoP struct {
 	stocks    map[uint]*domainStock.Stock
+	lots      map[uint]*domainStock.StockLot
 	movements []domainStock.StockMovement
 }
 
@@ -248,10 +253,27 @@ func (f *fakeStockRepoP) CreateLot(ctx context.Context, lot *domainStock.StockLo
 }
 
 func (f *fakeStockRepoP) GetAvailableLotsForUpdate(ctx context.Context, skuID, whID uint) ([]domainStock.StockLot, error) {
-	return nil, nil
+	var out []domainStock.StockLot
+	for _, lot := range f.lots {
+		if lot.SKUID == skuID && (whID == 0 || lot.WarehouseID == whID) && lot.Quantity-lot.ReservedQty > 0 {
+			out = append(out, *lot)
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeStockRepoP) DeductLotQuantity(ctx context.Context, lotID uint, qty int) (*domainStock.StockLot, error) {
+	if f.lots != nil {
+		if lot, ok := f.lots[lotID]; ok {
+			lot.Quantity -= qty
+			if lot.Quantity < 0 {
+				lot.Quantity = 0
+			}
+			lot.AvailableQty = lot.Quantity - lot.ReservedQty
+			cp := *lot
+			return &cp, nil
+		}
+	}
 	return &domainStock.StockLot{}, nil
 }
 
