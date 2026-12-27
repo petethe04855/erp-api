@@ -1,4 +1,4 @@
-package booth
+package pos
 
 import (
 	"context"
@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	domainBooth "chawy-erp-api/internal/domain/booth"
+	domainPOS "chawy-erp-api/internal/domain/pos"
 	domainSKU "chawy-erp-api/internal/domain/sku"
 	domainStock "chawy-erp-api/internal/domain/stock"
 	appErrors "chawy-erp-api/pkg/errors"
@@ -17,17 +17,17 @@ import (
 // ---- fakes ----
 
 type fakeRepo struct {
-	cfg   *domainBooth.ConfigRecord
-	sales []domainBooth.Sale
+	cfg   *domainPOS.ConfigRecord
+	sales []domainPOS.Sale
 }
 
-func (f *fakeRepo) GetConfig(context.Context) (*domainBooth.ConfigRecord, error) { return f.cfg, nil }
-func (f *fakeRepo) SaveConfig(_ context.Context, r *domainBooth.ConfigRecord) error {
+func (f *fakeRepo) GetConfig(context.Context) (*domainPOS.ConfigRecord, error) { return f.cfg, nil }
+func (f *fakeRepo) SaveConfig(_ context.Context, r *domainPOS.ConfigRecord) error {
 	cp := *r
 	f.cfg = &cp
 	return nil
 }
-func (f *fakeRepo) FindByClientRef(_ context.Context, ref string) (*domainBooth.Sale, error) {
+func (f *fakeRepo) FindByClientRef(_ context.Context, ref string) (*domainPOS.Sale, error) {
 	for i := range f.sales {
 		if f.sales[i].ClientRef == ref {
 			cp := f.sales[i]
@@ -36,7 +36,7 @@ func (f *fakeRepo) FindByClientRef(_ context.Context, ref string) (*domainBooth.
 	}
 	return nil, nil
 }
-func (f *fakeRepo) FindByIDForUpdate(_ context.Context, id uint) (*domainBooth.Sale, error) {
+func (f *fakeRepo) FindByIDForUpdate(_ context.Context, id uint) (*domainPOS.Sale, error) {
 	for i := range f.sales {
 		if f.sales[i].ID == id {
 			cp := f.sales[i]
@@ -45,7 +45,7 @@ func (f *fakeRepo) FindByIDForUpdate(_ context.Context, id uint) (*domainBooth.S
 	}
 	return nil, nil
 }
-func (f *fakeRepo) Create(_ context.Context, s *domainBooth.Sale) error {
+func (f *fakeRepo) Create(_ context.Context, s *domainPOS.Sale) error {
 	s.ID = uint(len(f.sales) + 1)
 	f.sales = append(f.sales, *s)
 	return nil
@@ -55,11 +55,11 @@ func (f *fakeRepo) SetSaleNo(_ context.Context, id uint, no string) error {
 	return nil
 }
 func (f *fakeRepo) MarkVoided(_ context.Context, id uint, by, reason string, at time.Time) error {
-	f.sales[id-1].Status, f.sales[id-1].VoidedBy, f.sales[id-1].VoidReason, f.sales[id-1].VoidedAt = domainBooth.StatusVoided, by, reason, &at
+	f.sales[id-1].Status, f.sales[id-1].VoidedBy, f.sales[id-1].VoidReason, f.sales[id-1].VoidedAt = domainPOS.StatusVoided, by, reason, &at
 	return nil
 }
-func (f *fakeRepo) List(_ context.Context, flt domainBooth.SaleFilter) ([]domainBooth.Sale, error) {
-	var out []domainBooth.Sale
+func (f *fakeRepo) List(_ context.Context, flt domainPOS.SaleFilter) ([]domainPOS.Sale, error) {
+	var out []domainPOS.Sale
 	for _, s := range f.sales {
 		if !s.CreatedAt.Before(flt.From) && s.CreatedAt.Before(flt.To) {
 			out = append(out, s)
@@ -134,9 +134,9 @@ const (
 
 func newTestUC() (*usecase, *fakeRepo, *fakeStock) {
 	cfg := DefaultConfig()
-	cfg.Flavors = []domainBooth.Flavor{{SKUID: skuChicken, Name: "ไก่", Color: "#D71920"}, {SKUID: skuTuna, Name: "ทูน่า", Color: "#0047B8"}}
-	cfg.Items = []domainBooth.Item{{SKUID: skuWand, Name: "ไม้ตกแมว", Price: 199}}
-	repo := &fakeRepo{cfg: &domainBooth.ConfigRecord{ID: 1, Data: cfg}}
+	cfg.Flavors = []domainPOS.Flavor{{SKUID: skuChicken, Name: "ไก่", Color: "#D71920"}, {SKUID: skuTuna, Name: "ทูน่า", Color: "#0047B8"}}
+	cfg.Items = []domainPOS.Item{{SKUID: skuWand, Name: "ไม้ตกแมว", Price: 199}}
+	repo := &fakeRepo{cfg: &domainPOS.ConfigRecord{ID: 1, Data: cfg}}
 	skus := &fakeSKUs{items: map[uint]domainSKU.SKU{
 		skuChicken: {ID: skuChicken, SKU: "TRT-CHK"}, skuTuna: {ID: skuTuna, SKU: "TRT-TUN"}, skuWand: {ID: skuWand, SKU: "TOY-WAND"},
 	}}
@@ -176,7 +176,7 @@ func TestBestSetBreakdownPicksCheapest(t *testing.T) {
 		require.Equal(t, c.total, total, "bags %d", c.bags)
 		require.Equal(t, c.label, SetLabel(parts), "bags %d", c.bags)
 	}
-	_, _, err := BestSetBreakdown(2, []domainBooth.SetPrice{{Size: 3, Price: 289}})
+	_, _, err := BestSetBreakdown(2, []domainPOS.SetPrice{{Size: 3, Price: 289}})
 	require.Error(t, err)
 }
 
@@ -204,7 +204,7 @@ func TestCreateSaleDeductsInventoryFEFO(t *testing.T) {
 	uc, repo, stock := newTestUC()
 	res, err := uc.CreateSale(context.Background(), SaleInput{
 		ClientRef: "dev1-0001", Lines: []CartLine{{SKUID: skuChicken, Qty: 4}, {SKUID: skuTuna, Qty: 1}},
-		PaymentMethod: domainBooth.PayCash, CashReceived: f64(500), ExpectedTotal: f64(459), SellerID: 7, SellerName: "a@chawy",
+		PaymentMethod: domainPOS.PayCash, CashReceived: f64(500), ExpectedTotal: f64(459), SellerID: 7, SellerName: "a@chawy",
 	})
 	require.NoError(t, err)
 	require.False(t, res.Replayed)
@@ -221,16 +221,16 @@ func TestCreateSaleDeductsInventoryFEFO(t *testing.T) {
 	require.Len(t, stock.movements, 3)
 	for _, m := range stock.movements {
 		require.Equal(t, domainStock.MovementOut, m.Type)
-		require.Equal(t, "BOOTH", m.Channel)
-		require.Equal(t, "BOOTH_SALE", m.ReferenceType)
+		require.Equal(t, "POS", m.Channel)
+		require.Equal(t, "POS_SALE", m.ReferenceType)
 		require.Equal(t, "BTH-000001", m.ReferenceID)
 	}
-	require.Equal(t, []domainBooth.LotAlloc{{LotID: 1, LotNumber: "L-OLD", Qty: 3}, {LotID: 2, LotNumber: "L-NEW", Qty: 1}}, repo.sales[0].Lines[0].Lots)
+	require.Equal(t, []domainPOS.LotAlloc{{LotID: 1, LotNumber: "L-OLD", Qty: 3}, {LotID: 2, LotNumber: "L-NEW", Qty: 1}}, repo.sales[0].Lines[0].Lots)
 }
 
 func TestCreateSaleReplayDeductsOnce(t *testing.T) {
 	uc, repo, stock := newTestUC()
-	in := SaleInput{ClientRef: "dev1-0002", Lines: []CartLine{{SKUID: skuChicken, Qty: 1}}, PaymentMethod: domainBooth.PayTransfer}
+	in := SaleInput{ClientRef: "dev1-0002", Lines: []CartLine{{SKUID: skuChicken, Qty: 1}}, PaymentMethod: domainPOS.PayTransfer}
 	_, err := uc.CreateSale(context.Background(), in)
 	require.NoError(t, err)
 	res, err := uc.CreateSale(context.Background(), in)
@@ -243,7 +243,7 @@ func TestCreateSaleReplayDeductsOnce(t *testing.T) {
 func TestCreateSaleShortReportsAllAndDeductsNothing(t *testing.T) {
 	uc, repo, stock := newTestUC()
 	_, err := uc.CreateSale(context.Background(), SaleInput{
-		ClientRef: "dev1-0003", PaymentMethod: domainBooth.PayCard,
+		ClientRef: "dev1-0003", PaymentMethod: domainPOS.PayCard,
 		Lines: []CartLine{{SKUID: skuTuna, Qty: 3}, {SKUID: skuWand, Qty: 2}, {SKUID: skuChicken, Qty: 1}},
 	})
 	var short *InsufficientStockError
@@ -258,14 +258,14 @@ func TestCreateSaleShortReportsAllAndDeductsNothing(t *testing.T) {
 func TestCreateSaleRefusesStalePriceAndShortCash(t *testing.T) {
 	uc, repo, _ := newTestUC()
 	_, err := uc.CreateSale(context.Background(), SaleInput{
-		ClientRef: "dev1-0004", Lines: []CartLine{{SKUID: skuChicken, Qty: 1}}, PaymentMethod: domainBooth.PayCash, ExpectedTotal: f64(120),
+		ClientRef: "dev1-0004", Lines: []CartLine{{SKUID: skuChicken, Qty: 1}}, PaymentMethod: domainPOS.PayCash, ExpectedTotal: f64(120),
 	})
 	var changed *PriceChangedError
 	require.True(t, errors.As(err, &changed))
 	require.Equal(t, 129.0, changed.Bill.Total)
 
 	_, err = uc.CreateSale(context.Background(), SaleInput{
-		ClientRef: "dev1-0005", Lines: []CartLine{{SKUID: skuChicken, Qty: 1}}, PaymentMethod: domainBooth.PayCash, CashReceived: f64(100),
+		ClientRef: "dev1-0005", Lines: []CartLine{{SKUID: skuChicken, Qty: 1}}, PaymentMethod: domainPOS.PayCash, CashReceived: f64(100),
 	})
 	var appErr *appErrors.AppError
 	require.True(t, errors.As(err, &appErr))
@@ -276,20 +276,20 @@ func TestCreateSaleRefusesStalePriceAndShortCash(t *testing.T) {
 func TestVoidSaleReturnsStockToSameLots(t *testing.T) {
 	uc, repo, stock := newTestUC()
 	res, err := uc.CreateSale(context.Background(), SaleInput{
-		ClientRef: "dev1-0006", Lines: []CartLine{{SKUID: skuChicken, Qty: 4}}, PaymentMethod: domainBooth.PayCard,
+		ClientRef: "dev1-0006", Lines: []CartLine{{SKUID: skuChicken, Qty: 4}}, PaymentMethod: domainPOS.PayCard,
 	})
 	require.NoError(t, err)
 
 	sale, err := uc.VoidSale(context.Background(), res.Sale.ID, "owner@chawy", "คีย์ผิด")
 	require.NoError(t, err)
-	require.Equal(t, domainBooth.StatusVoided, sale.Status)
-	require.Equal(t, domainBooth.StatusVoided, repo.sales[0].Status)
+	require.Equal(t, domainPOS.StatusVoided, sale.Status)
+	require.Equal(t, domainPOS.StatusVoided, repo.sales[0].Status)
 	require.Equal(t, 10, stock.rows[skuChicken].Quantity)
 	require.Equal(t, 3, stock.lots[1].Quantity)
 	require.Equal(t, 7, stock.lots[2].Quantity)
 	last := stock.movements[len(stock.movements)-1]
 	require.Equal(t, domainStock.MovementIn, last.Type)
-	require.Equal(t, "BOOTH_VOID", last.ReferenceType)
+	require.Equal(t, "POS_VOID", last.ReferenceType)
 	require.Equal(t, 4, last.Quantity)
 
 	_, err = uc.VoidSale(context.Background(), res.Sale.ID, "owner@chawy", "")
@@ -301,7 +301,7 @@ func TestVoidSaleReturnsStockToSameLots(t *testing.T) {
 
 func TestListSalesUsesBangkokDay(t *testing.T) {
 	uc, _, _ := newTestUC()
-	_, err := uc.CreateSale(context.Background(), SaleInput{ClientRef: "a", Lines: []CartLine{{SKUID: skuChicken, Qty: 1}}, PaymentMethod: domainBooth.PayCard})
+	_, err := uc.CreateSale(context.Background(), SaleInput{ClientRef: "a", Lines: []CartLine{{SKUID: skuChicken, Qty: 1}}, PaymentMethod: domainPOS.PayCard})
 	require.NoError(t, err)
 	today, err := uc.ListSales(context.Background(), "")
 	require.NoError(t, err)
@@ -316,16 +316,16 @@ func TestListSalesUsesBangkokDay(t *testing.T) {
 func TestUpdateConfigValidates(t *testing.T) {
 	uc, _, _ := newTestUC()
 	cfg := DefaultConfig()
-	cfg.Flavors = []domainBooth.Flavor{{SKUID: skuChicken, Name: "ไก่", Color: "#D71920"}}
-	cfg.Items = []domainBooth.Item{{SKUID: skuChicken, Name: "ซ้ำ", Price: 10}}
+	cfg.Flavors = []domainPOS.Flavor{{SKUID: skuChicken, Name: "ไก่", Color: "#D71920"}}
+	cfg.Items = []domainPOS.Item{{SKUID: skuChicken, Name: "ซ้ำ", Price: 10}}
 	_, err := uc.UpdateConfig(context.Background(), cfg, "owner")
 	require.Error(t, err) // same SKU on two buttons
 
-	cfg.Items = []domainBooth.Item{{SKUID: 404, Name: "ไม่มี", Price: 10}}
+	cfg.Items = []domainPOS.Item{{SKUID: 404, Name: "ไม่มี", Price: 10}}
 	_, err = uc.UpdateConfig(context.Background(), cfg, "owner")
 	require.Error(t, err)
 
-	cfg.Items = []domainBooth.Item{{SKUID: skuWand, Name: "ไม้ตกแมว", Price: 199}}
+	cfg.Items = []domainPOS.Item{{SKUID: skuWand, Name: "ไม้ตกแมว", Price: 199}}
 	cat, err := uc.UpdateConfig(context.Background(), cfg, "owner")
 	require.NoError(t, err)
 	require.Len(t, cat.Buttons, 2)
