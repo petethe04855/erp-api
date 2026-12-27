@@ -1394,8 +1394,8 @@ func formatMovementChannel(channel, orderRef string) string {
 	if u == "STOCK_OUT" {
 		return "นับของออก"
 	}
-	if u == "BOOTH_SALE" {
-		return "ขายหน้าบูธ"
+	if u == "BOOTH_SALE" || u == "POS_SALE" {
+		return "POS"
 	}
 	if u == "POS" || u == "BOOTH" {
 		return "POS"

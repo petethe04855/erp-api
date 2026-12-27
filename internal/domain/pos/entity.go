@@ -1,9 +1,9 @@
-// Package booth holds the booth point of sale: the booth's product buttons and
-// set prices (one config row), and the bills rung up at the booth. Every bill
+// Package pos holds the POS point of sale: the POS's product buttons and
+// set prices (one config row), and the bills rung up at the POS. Every bill
 // takes its quantities out of the same stock the inventory page shows, inside
 // one transaction, and a voided bill puts them back. Bills and movements are
 // never deleted.
-package booth
+package pos
 
 import (
 	"context"
@@ -17,9 +17,9 @@ const (
 	MaxQtyPerLine    = 500
 	MaxClientRef     = 64
 	// Channel and reference types stamped on stock movements.
-	Channel       = "BOOTH"
-	RefTypeSale   = "BOOTH_SALE"
-	RefTypeVoid   = "BOOTH_VOID"
+	Channel       = "POS"
+	RefTypeSale   = "POS_SALE"
+	RefTypeVoid   = "POS_VOID"
 	KindFlavor    = "flavor"
 	KindItem      = "item"
 	StatusDone    = "completed"
