@@ -183,6 +183,10 @@ func (f *fakePurchRepo) UpdateGoodsIssueMetadata(ctx context.Context, id uint, r
 	return nil
 }
 
+func (f *fakePurchRepo) UpdateGoodsIssue(ctx context.Context, m *domainStock.StockMovement) error {
+	return nil
+}
+
 type fakeStockRepoP struct {
 	stocks    map[uint]*domainStock.Stock
 	lots      map[uint]*domainStock.StockLot

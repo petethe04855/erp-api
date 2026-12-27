@@ -1397,6 +1397,9 @@ func formatMovementChannel(channel, orderRef string) string {
 	if u == "BOOTH_SALE" {
 		return "ขายหน้าบูธ"
 	}
+	if u == "POS" || u == "BOOTH" {
+		return "POS"
+	}
 	if strings.Contains(u, "TIKTOK") {
 		return "TikTok"
 	}
@@ -1674,7 +1677,7 @@ func (h *WorkspaceHandler) UpdateGoodsIssue(c *fiber.Ctx) error {
 		return response.BadRequest(c, "SKU and positive quantity are required")
 	}
 
-	movement, reissued, err := h.purchasingUsecase.UpdateGoodsIssue(c.Context(), uint(id), usecasePurchasing.UpdateGoodsIssueInput{
+	movement, err := h.purchasingUsecase.UpdateGoodsIssue(c.Context(), uint(id), usecasePurchasing.UpdateGoodsIssueInput{
 		SKU:      req.SKU,
 		Qty:      req.Qty,
 		Reason:   req.Reason,
@@ -1688,10 +1691,6 @@ func (h *WorkspaceHandler) UpdateGoodsIssue(c *fiber.Ctx) error {
 		return response.BadRequest(c, "Failed to update goods issue: "+err.Error())
 	}
 
-	msg := "Goods issue updated"
-	if reissued {
-		msg = "Goods issue reissued with updated stock"
-	}
 	return response.OK(c, IssueRecord{
 		ID:       movement.ID,
 		Code:     fmt.Sprintf("GI-%s-%04d", movement.CreatedAt.Format("2006-01-02"), movement.ID),
@@ -1704,7 +1703,7 @@ func (h *WorkspaceHandler) UpdateGoodsIssue(c *fiber.Ctx) error {
 		OrderRef: movement.ReferenceID,
 		Status:   "ACTIVE",
 		CanVoid:  usecasePurchasing.IsVoidableGoodsIssue(movement),
-	}, msg)
+	}, "Goods issue updated")
 }
 
 func (h *WorkspaceHandler) VoidGoodsIssue(c *fiber.Ctx) error {

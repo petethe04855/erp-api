@@ -151,4 +151,5 @@ type Repository interface {
 	FindGoodsIssueByIDForUpdate(ctx context.Context, id uint) (*domainStock.StockMovement, error)
 	FindVoidedGoodsIssueIDs(ctx context.Context, ids []uint) (map[uint]bool, error)
 	UpdateGoodsIssueMetadata(ctx context.Context, id uint, refType, refID, note string) error
+	UpdateGoodsIssue(ctx context.Context, m *domainStock.StockMovement) error
 }

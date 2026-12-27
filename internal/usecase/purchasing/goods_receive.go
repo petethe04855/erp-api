@@ -493,6 +493,15 @@ func normalizeGoodsIssueChannel(channel string) string {
 	return refType
 }
 
+func isAllowedGoodsIssueChannel(refType string) bool {
+	switch strings.ToUpper(strings.TrimSpace(refType)) {
+	case "", "MANUAL_ISSUE", "MANUAL", "SHOPEE", "TIKTOK", "BOOTH", "POS":
+		return true
+	default:
+		return false
+	}
+}
+
 func (u *purchasingUsecase) issueGoodsInTx(txCtx context.Context, s *domainSKU.SKU, whID uint, in CreateGoodsIssueInput) (*domainStock.StockMovement, error) {
 	if whID == 0 {
 		whID = 1
@@ -595,12 +604,7 @@ func IsVoidableGoodsIssue(m *domainStock.StockMovement) bool {
 	if m == nil || m.Type != domainStock.MovementOut || m.Quantity <= 0 {
 		return false
 	}
-	switch strings.ToUpper(strings.TrimSpace(m.ReferenceType)) {
-	case "", "MANUAL_ISSUE", "MANUAL", "SHOPEE", "TIKTOK", "BOOTH":
-		return true
-	default:
-		return false
-	}
+	return isAllowedGoodsIssueChannel(m.ReferenceType)
 }
 
 func (u *purchasingUsecase) voidGoodsIssueInTx(txCtx context.Context, m *domainStock.StockMovement, prefix, reason string) (*domainStock.StockMovement, error) {
@@ -697,21 +701,24 @@ func (u *purchasingUsecase) VoidGoodsIssue(ctx context.Context, id uint, reason 
 	return reversal, nil
 }
 
-// UpdateGoodsIssue updates a manual goods issue. Metadata-only edits (reason,
-// channel, orderRef) update the existing movement in place. Changes to SKU or
-// quantity atomically void the original movement (restoring stock & lot) and
-// issue a replacement movement in the same transaction to preserve audit history.
-func (u *purchasingUsecase) UpdateGoodsIssue(ctx context.Context, id uint, in UpdateGoodsIssueInput) (*domainStock.StockMovement, bool, error) {
+// UpdateGoodsIssue updates a manual goods issue in place without creating
+// extra void/re-issue rows. Metadata-only edits update text fields directly;
+// SKU or quantity changes restore the old stock/lot, deduct the new stock/lot,
+// and update the existing stock_movements row inside a single transaction.
+func (u *purchasingUsecase) UpdateGoodsIssue(ctx context.Context, id uint, in UpdateGoodsIssueInput) (*domainStock.StockMovement, error) {
 	if in.Qty <= 0 {
-		return nil, false, appErrors.NewAppError("INVALID_QUANTITY", "Quantity must be greater than 0", 400)
+		return nil, appErrors.NewAppError("INVALID_QUANTITY", "Quantity must be greater than 0", 400)
 	}
 	skuCode := strings.ToUpper(strings.TrimSpace(in.SKU))
 	if skuCode == "" {
-		return nil, false, appErrors.NewAppError("INVALID_SKU", "SKU is required", 400)
+		return nil, appErrors.NewAppError("INVALID_SKU", "SKU is required", 400)
+	}
+	refType := normalizeGoodsIssueChannel(in.Channel)
+	if !isAllowedGoodsIssueChannel(refType) {
+		return nil, appErrors.NewAppError("INVALID_CHANNEL", "ช่องทางการเบิกสินค้าไม่ถูกต้อง", 400)
 	}
 
 	var result *domainStock.StockMovement
-	var reissued bool
 
 	run := func(txCtx context.Context) error {
 		m, err := u.purchasingRepo.FindGoodsIssueByIDForUpdate(txCtx, id)
@@ -733,7 +740,6 @@ func (u *purchasingUsecase) UpdateGoodsIssue(ctx context.Context, id uint, in Up
 			return appErrors.NewAppError("GOODS_ISSUE_ALREADY_VOIDED", "ใบเบิกสินค้านี้ถูกยกเลิกไปแล้ว ไม่สามารถแก้ไขได้", 409)
 		}
 
-		refType := normalizeGoodsIssueChannel(in.Channel)
 		sameSKU := strings.EqualFold(strings.TrimSpace(m.SKUCode), skuCode)
 		if sameSKU && m.Quantity == in.Qty {
 			if err := u.purchasingRepo.UpdateGoodsIssueMetadata(txCtx, m.ID, refType, in.OrderRef, in.Reason); err != nil {
@@ -744,10 +750,32 @@ func (u *purchasingUsecase) UpdateGoodsIssue(ctx context.Context, id uint, in Up
 			updated.ReferenceID = in.OrderRef
 			updated.Note = in.Reason
 			result = &updated
-			reissued = false
 			return nil
 		}
 
+		whID := m.WarehouseID
+		if whID == 0 {
+			whID = 1
+		}
+
+		// 1. Restore old stock & lot inside the same transaction (no reversal row created).
+		oldStk, err := u.stockRepo.GetBySKUIDForUpdate(txCtx, m.SKUID, whID)
+		if err != nil {
+			return err
+		}
+		if oldStk == nil {
+			return appErrors.NewAppError("STOCK_NOT_FOUND", "ไม่พบข้อมูลสต็อกของสินค้าเดิม", 404)
+		}
+		if _, err := u.stockRepo.UpdateQuantity(txCtx, m.SKUID, whID, m.Quantity); err != nil {
+			return err
+		}
+		if m.StockLotID != nil {
+			if _, err := u.stockRepo.DeductLotQuantity(txCtx, *m.StockLotID, -m.Quantity); err != nil {
+				return err
+			}
+		}
+
+		// 2. Resolve target SKU & validate available stock.
 		s, err := u.findSKUByCode(txCtx, skuCode)
 		if err != nil {
 			return err
@@ -756,34 +784,135 @@ func (u *purchasingUsecase) UpdateGoodsIssue(ctx context.Context, id uint, in Up
 			return appErrors.NewAppError("SKU_NOT_FOUND", "SKU not found", 404)
 		}
 
-		if _, err := u.voidGoodsIssueInTx(txCtx, m, "แก้ไขใบเบิก", in.Reason); err != nil {
-			return err
-		}
-
-		whID := m.WarehouseID
-		if whID == 0 {
-			whID = 1
-		}
-		newMovement, err := u.issueGoodsInTx(txCtx, s, whID, CreateGoodsIssueInput{
-			SKU:      s.SKU,
-			Qty:      in.Qty,
-			Reason:   in.Reason,
-			Channel:  refType,
-			OrderRef: in.OrderRef,
-		})
+		stk, err := u.stockRepo.GetBySKUIDForUpdate(txCtx, s.ID, whID)
 		if err != nil {
 			return err
 		}
-		result = newMovement
-		reissued = true
+		if stk == nil {
+			return appErrors.NewAppError("STOCK_NOT_FOUND", "ไม่พบข้อมูลสต็อกของสินค้านี้", 404)
+		}
+		if stk.Quantity < in.Qty {
+			return fmt.Errorf("insufficient total stock: current %d, required %d", stk.Quantity, in.Qty)
+		}
+		if stk.AvailableQty < in.Qty {
+			return fmt.Errorf("insufficient available stock (allocated for reservations): available %d, required %d", stk.AvailableQty, in.Qty)
+		}
+
+		lots, err := u.stockRepo.GetAvailableLotsForUpdate(txCtx, s.ID, whID)
+		if err != nil {
+			return err
+		}
+
+		beforeQty := stk.Quantity
+		updatedStk, err := u.stockRepo.UpdateQuantity(txCtx, s.ID, whID, -in.Qty)
+		if err != nil {
+			return err
+		}
+
+		// 3. Deduct from lot(s) and update the existing movement row in place.
+		needed := in.Qty
+		currentStockQty := beforeQty
+		updatedFirst := false
+		var primaryUpdated domainStock.StockMovement
+
+		for _, lot := range lots {
+			if needed <= 0 {
+				break
+			}
+			lotAvail := lot.Quantity - lot.ReservedQty
+			if lotAvail <= 0 {
+				continue
+			}
+			deductQty := lotAvail
+			if deductQty > needed {
+				deductQty = needed
+			}
+			if _, err := u.stockRepo.DeductLotQuantity(txCtx, lot.ID, deductQty); err != nil {
+				return err
+			}
+			lotID := lot.ID
+			if !updatedFirst {
+				primaryUpdated = *m
+				primaryUpdated.SKUID = s.ID
+				primaryUpdated.SKUCode = s.SKU
+				primaryUpdated.StockLotID = &lotID
+				primaryUpdated.Quantity = deductQty
+				primaryUpdated.BeforeQty = currentStockQty
+				primaryUpdated.AfterQty = currentStockQty - deductQty
+				primaryUpdated.ReferenceType = refType
+				primaryUpdated.ReferenceID = in.OrderRef
+				primaryUpdated.Note = in.Reason
+				if err := u.purchasingRepo.UpdateGoodsIssue(txCtx, &primaryUpdated); err != nil {
+					return err
+				}
+				updatedFirst = true
+			} else {
+				overflow := &domainStock.StockMovement{
+					SKUID:         s.ID,
+					SKUCode:       s.SKU,
+					WarehouseID:   whID,
+					StockLotID:    &lotID,
+					Type:          domainStock.MovementOut,
+					Quantity:      deductQty,
+					BeforeQty:     currentStockQty,
+					AfterQty:      currentStockQty - deductQty,
+					ReferenceType: refType,
+					ReferenceID:   in.OrderRef,
+					Note:          in.Reason,
+					CreatedAt:     m.CreatedAt,
+				}
+				if err := u.stockRepo.CreateMovement(txCtx, overflow); err != nil {
+					return err
+				}
+			}
+			currentStockQty -= deductQty
+			needed -= deductQty
+		}
+
+		if needed > 0 {
+			if !updatedFirst {
+				primaryUpdated = *m
+				primaryUpdated.SKUID = s.ID
+				primaryUpdated.SKUCode = s.SKU
+				primaryUpdated.StockLotID = nil
+				primaryUpdated.Quantity = needed
+				primaryUpdated.BeforeQty = currentStockQty
+				primaryUpdated.AfterQty = updatedStk.Quantity
+				primaryUpdated.ReferenceType = refType
+				primaryUpdated.ReferenceID = in.OrderRef
+				primaryUpdated.Note = in.Reason
+				if err := u.purchasingRepo.UpdateGoodsIssue(txCtx, &primaryUpdated); err != nil {
+					return err
+				}
+			} else {
+				overflow := &domainStock.StockMovement{
+					SKUID:         s.ID,
+					SKUCode:       s.SKU,
+					WarehouseID:   whID,
+					Type:          domainStock.MovementOut,
+					Quantity:      needed,
+					BeforeQty:     currentStockQty,
+					AfterQty:      updatedStk.Quantity,
+					ReferenceType: refType,
+					ReferenceID:   in.OrderRef,
+					Note:          in.Reason,
+					CreatedAt:     m.CreatedAt,
+				}
+				if err := u.stockRepo.CreateMovement(txCtx, overflow); err != nil {
+					return err
+				}
+			}
+		}
+
+		result = &primaryUpdated
 		return nil
 	}
 
 	if err := u.withTx(ctx, run); err != nil {
-		return nil, false, err
+		return nil, err
 	}
 
-	return result, reissued, nil
+	return result, nil
 }
 
 // findSKUByCode resolves a SKU code case-insensitively (and ignoring

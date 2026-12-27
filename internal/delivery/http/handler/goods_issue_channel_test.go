@@ -8,6 +8,8 @@ func TestGoodsIssueChannelNamesCountsAndBooth(t *testing.T) {
 	cases := map[string]string{
 		"STOCK_OUT":  "นับของออก",
 		"BOOTH_SALE": "ขายหน้าบูธ",
+		"POS":        "POS",
+		"BOOTH":      "POS",
 		"ORDER":      "Manual",
 		"":           "Manual",
 	}
