@@ -36,15 +36,15 @@ type Config struct {
 	CRMHandler            *handler.CRMHandler
 	SalesAnalyticsHandler *handler.SalesAnalyticsHandler
 	CRMIntegrationHandler *handler.CRMIntegrationHandler
-	BoothHandler          *handler.BoothHandler
+	PosHandler            *handler.PosHandler
 	StockOutHandler       *handler.StockOutHandler
 	PermissionHandler     *handler.PermissionHandler
 	// AccessChecker reads the owner-edited role permission matrix. When nil,
 	// every matrix-guarded route is owner-only (fail closed).
-	AccessChecker   middleware.AccessChecker
-	CRMServiceToken       string
-	JWTSecret             string
-	UserStatusLoader      middleware.UserStatusLoader
+	AccessChecker    middleware.AccessChecker
+	CRMServiceToken  string
+	JWTSecret        string
+	UserStatusLoader middleware.UserStatusLoader
 }
 
 func RegisterRoutes(cfg Config) {
@@ -416,18 +416,19 @@ func RegisterRoutes(cfg Config) {
 	protected.Get("/goods-issues", cfg.WorkspaceHandler.GetGoodsIssues)
 	protected.Post("/goods-issues", can(perm.PageGoodsIssue, perm.Create), cfg.WorkspaceHandler.CreateGoodsIssue)
 	protected.Get("/goods-issues/:id", cfg.WorkspaceHandler.GetGoodsIssueByID)
+	protected.Put("/goods-issues/:id", can(perm.PageGoodsIssue, perm.Edit), cfg.WorkspaceHandler.UpdateGoodsIssue)
 	protected.Post("/goods-issues/:id/void", can(perm.PageGoodsIssue, perm.Edit), cfg.WorkspaceHandler.VoidGoodsIssue)
 
-	// Booth point of sale: every bill takes its stock out of the inventory
+	// POS point of sale: every bill takes its stock out of the inventory
 	// (warehouse 1) in one transaction; a void puts it back.
-	if cfg.BoothHandler != nil {
-		booth := protected.Group("/booth", can(perm.PageBooth, perm.View))
-		booth.Get("/catalog", cfg.BoothHandler.GetCatalog)
-		booth.Put("/config", middleware.RequireRole("owner"), cfg.BoothHandler.UpdateConfig)
-		booth.Post("/quote", cfg.BoothHandler.Quote)
-		booth.Get("/sales", cfg.BoothHandler.ListSales)
-		booth.Post("/sales", can(perm.PageBooth, perm.Create), cfg.BoothHandler.CreateSale)
-		booth.Post("/sales/:id/void", can(perm.PageBooth, perm.Edit), cfg.BoothHandler.VoidSale)
+	if cfg.PosHandler != nil {
+		pos := protected.Group("/pos", can(perm.PageBooth, perm.View))
+		pos.Get("/catalog", cfg.PosHandler.GetCatalog)
+		pos.Put("/config", middleware.RequireRole("owner"), cfg.PosHandler.UpdateConfig)
+		pos.Post("/quote", cfg.PosHandler.Quote)
+		pos.Get("/sales", cfg.PosHandler.ListSales)
+		pos.Post("/sales", can(perm.PageBooth, perm.Create), cfg.PosHandler.CreateSale)
+		pos.Post("/sales/:id/void", can(perm.PageBooth, perm.Edit), cfg.PosHandler.VoidSale)
 	}
 
 	// Daily stock-out count: packers save what they pick as batches; the

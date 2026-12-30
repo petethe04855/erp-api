@@ -30,7 +30,7 @@ import (
 	domainSKU "chawy-erp-api/internal/domain/sku"
 	domainStock "chawy-erp-api/internal/domain/stock"
 	domainCRMIntegration "chawy-erp-api/internal/domain/crmintegration"
-	domainBooth "chawy-erp-api/internal/domain/booth"
+	domainPOS "chawy-erp-api/internal/domain/pos"
 	domainStockOut "chawy-erp-api/internal/domain/stockout"
 	domainTikTok "chawy-erp-api/internal/domain/tiktok"
 	"chawy-erp-api/internal/repository/postgres"
@@ -39,7 +39,7 @@ import (
 	usecaseCatalog "chawy-erp-api/internal/usecase/catalog"
 	usecaseCRM "chawy-erp-api/internal/usecase/crm"
 	usecaseCRMIntegration "chawy-erp-api/internal/usecase/crmintegration"
-	usecaseBooth "chawy-erp-api/internal/usecase/booth"
+	usecasePOS "chawy-erp-api/internal/usecase/pos"
 	usecaseStockOut "chawy-erp-api/internal/usecase/stockout"
 	usecaseCustomer "chawy-erp-api/internal/usecase/customer"
 	usecaseFinance "chawy-erp-api/internal/usecase/finance"
@@ -161,8 +161,8 @@ func main() {
 		&domainSalesReturn.SalesReturnLine{},
 		&domainSeq.DocumentSequence{},
 		&domainCRMIntegration.GoodsIssue{},
-		&domainBooth.ConfigRecord{},
-		&domainBooth.Sale{},
+		&domainPOS.ConfigRecord{},
+		&domainPOS.Sale{},
 		&domainStockOut.ConfigRecord{},
 		&domainStockOut.Batch{},
 		&domainPermission.RolePermission{},
@@ -304,8 +304,8 @@ func main() {
 	salesAnalyticsHdl := handler.NewSalesAnalyticsHandler(salesAnalyticsUsecase)
 	crmIntegrationHdl := handler.NewCRMIntegrationHandler(usecaseCRMIntegration.New(
 		skuRepo, stockRepo, postgres.NewCRMIntegrationRepository(db), txManager))
-	boothHdl := handler.NewBoothHandler(usecaseBooth.New(
-		postgres.NewBoothRepository(db), skuRepo, stockRepo, txManager))
+	posHdl := handler.NewPosHandler(usecasePOS.New(
+		postgres.NewPosRepository(db), skuRepo, stockRepo, txManager))
 	stockOutBroker := usecaseStockOut.NewBroker()
 	stockOutHdl := handler.NewStockOutHandler(usecaseStockOut.New(
 		postgres.NewStockOutRepository(db), skuRepo, stockRepo, txManager,
@@ -397,7 +397,7 @@ func main() {
 		CRMHandler:            crmHdl,
 		SalesAnalyticsHandler: salesAnalyticsHdl,
 		CRMIntegrationHandler: crmIntegrationHdl,
-		BoothHandler:          boothHdl,
+		PosHandler:            posHdl,
 		StockOutHandler:       stockOutHdl,
 		PermissionHandler:     permissionHdl,
 		AccessChecker:         permissionUsecase,

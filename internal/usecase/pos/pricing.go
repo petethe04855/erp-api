@@ -1,4 +1,4 @@
-package booth
+package pos
 
 import (
 	"fmt"
@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	domainBooth "chawy-erp-api/internal/domain/booth"
+	domainPOS "chawy-erp-api/internal/domain/pos"
 	appErrors "chawy-erp-api/pkg/errors"
 )
 
@@ -14,8 +14,8 @@ import (
 // only shows a preview computed the same way.
 type Bill struct {
 	Bags       int                     `json:"bags"`
-	Lines      []domainBooth.SaleLine  `json:"lines"`
-	TreatParts []domainBooth.TreatPart `json:"treatParts"`
+	Lines      []domainPOS.SaleLine  `json:"lines"`
+	TreatParts []domainPOS.TreatPart `json:"treatParts"`
 	TreatLabel string                  `json:"treatLabel"`
 	TreatTotal float64                 `json:"treatTotal"`
 	ItemsTotal float64                 `json:"itemsTotal"`
@@ -27,15 +27,15 @@ type Bill struct {
 // BestSetBreakdown is the cheapest way to price `bags` bags with the set
 // prices (unbounded knapsack); on a tie it uses fewer sets. A set of 1 must
 // exist so every count can be priced.
-func BestSetBreakdown(bags int, sets []domainBooth.SetPrice) ([]domainBooth.TreatPart, float64, error) {
+func BestSetBreakdown(bags int, sets []domainPOS.SetPrice) ([]domainPOS.TreatPart, float64, error) {
 	if bags < 0 {
 		return nil, 0, appErrors.NewAppError("VALIDATION_ERROR", "invalid number of bags", 400)
 	}
 	if bags == 0 {
-		return []domainBooth.TreatPart{}, 0, nil
+		return []domainPOS.TreatPart{}, 0, nil
 	}
 	hasOne := false
-	valid := make([]domainBooth.SetPrice, 0, len(sets))
+	valid := make([]domainPOS.SetPrice, 0, len(sets))
 	for _, s := range sets {
 		if s.Size > 0 && s.Price >= 0 {
 			valid = append(valid, s)
@@ -45,7 +45,7 @@ func BestSetBreakdown(bags int, sets []domainBooth.SetPrice) ([]domainBooth.Trea
 		}
 	}
 	if !hasOne {
-		return nil, 0, appErrors.NewAppError("BOOTH_CONFIG_INVALID", "set prices need a set of 1 bag", 400)
+		return nil, 0, appErrors.NewAppError("POS_CONFIG_INVALID", "set prices need a set of 1 bag", 400)
 	}
 	sort.Slice(valid, func(i, j int) bool { return valid[i].Size < valid[j].Size })
 
@@ -68,16 +68,16 @@ func BestSetBreakdown(bags int, sets []domainBooth.SetPrice) ([]domainBooth.Trea
 		}
 	}
 
-	counts := map[int]*domainBooth.TreatPart{}
+	counts := map[int]*domainPOS.TreatPart{}
 	for i := bags; i > 0; {
 		s := valid[pick[i]]
 		if counts[s.Size] == nil {
-			counts[s.Size] = &domainBooth.TreatPart{Size: s.Size, UnitPrice: s.Price}
+			counts[s.Size] = &domainPOS.TreatPart{Size: s.Size, UnitPrice: s.Price}
 		}
 		counts[s.Size].Count++
 		i -= s.Size
 	}
-	parts := make([]domainBooth.TreatPart, 0, len(counts))
+	parts := make([]domainPOS.TreatPart, 0, len(counts))
 	for _, p := range counts {
 		parts = append(parts, *p)
 	}
@@ -86,7 +86,7 @@ func BestSetBreakdown(bags int, sets []domainBooth.SetPrice) ([]domainBooth.Trea
 }
 
 // SetLabel reads like "เซต 5 + เซต 1 ×2".
-func SetLabel(parts []domainBooth.TreatPart) string {
+func SetLabel(parts []domainPOS.TreatPart) string {
 	out := make([]string, 0, len(parts))
 	for _, p := range parts {
 		if p.Count > 1 {
@@ -100,13 +100,13 @@ func SetLabel(parts []domainBooth.TreatPart) string {
 
 // PriceCart prices quantities keyed by SKU id against the config. SKUs that
 // are not booth buttons are refused. Lines come back in button order.
-func PriceCart(cfg domainBooth.Config, qty map[uint]int) (*Bill, error) {
+func PriceCart(cfg domainPOS.Config, qty map[uint]int) (*Bill, error) {
 	known := map[uint]bool{}
-	bill := &Bill{Lines: []domainBooth.SaleLine{}}
+	bill := &Bill{Lines: []domainPOS.SaleLine{}}
 	for _, f := range cfg.Flavors {
 		known[f.SKUID] = true
 		if q := qty[f.SKUID]; q > 0 {
-			bill.Lines = append(bill.Lines, domainBooth.SaleLine{SKUID: f.SKUID, Name: f.Name, Kind: domainBooth.KindFlavor, Qty: q})
+			bill.Lines = append(bill.Lines, domainPOS.SaleLine{SKUID: f.SKUID, Name: f.Name, Kind: domainPOS.KindFlavor, Qty: q})
 			bill.Bags += q
 		}
 	}
@@ -114,7 +114,7 @@ func PriceCart(cfg domainBooth.Config, qty map[uint]int) (*Bill, error) {
 		known[it.SKUID] = true
 		if q := qty[it.SKUID]; q > 0 {
 			amount := round2(it.Price * float64(q))
-			bill.Lines = append(bill.Lines, domainBooth.SaleLine{SKUID: it.SKUID, Name: it.Name, Kind: domainBooth.KindItem, Qty: q, UnitPrice: it.Price, Amount: amount})
+			bill.Lines = append(bill.Lines, domainPOS.SaleLine{SKUID: it.SKUID, Name: it.Name, Kind: domainPOS.KindItem, Qty: q, UnitPrice: it.Price, Amount: amount})
 			bill.ItemsTotal += amount
 		}
 	}
@@ -132,7 +132,7 @@ func PriceCart(cfg domainBooth.Config, qty map[uint]int) (*Bill, error) {
 	// lines add up to the subtotal.
 	if bill.Bags > 0 {
 		for i := range bill.Lines {
-			if bill.Lines[i].Kind == domainBooth.KindFlavor {
+			if bill.Lines[i].Kind == domainPOS.KindFlavor {
 				bill.Lines[i].Amount = round2(treat * float64(bill.Lines[i].Qty) / float64(bill.Bags))
 			}
 		}
@@ -143,7 +143,7 @@ func PriceCart(cfg domainBooth.Config, qty map[uint]int) (*Bill, error) {
 	d := cfg.Discount
 	if d.Enabled && bill.Subtotal > 0 && bill.Subtotal >= d.Min {
 		raw := d.Value
-		if d.Type == domainBooth.DiscountPct {
+		if d.Type == domainPOS.DiscountPct {
 			raw = math.Round(bill.Subtotal * d.Value / 100)
 		}
 		bill.Discount = round2(math.Min(math.Max(0, raw), bill.Subtotal))

@@ -1,4 +1,4 @@
-package booth
+package pos
 
 import (
 	"context"
@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	domainBooth "chawy-erp-api/internal/domain/booth"
+	domainPOS "chawy-erp-api/internal/domain/pos"
 	domainSKU "chawy-erp-api/internal/domain/sku"
 	domainStock "chawy-erp-api/internal/domain/stock"
 	pkgDatabase "chawy-erp-api/pkg/database"
@@ -46,7 +46,7 @@ type Button struct {
 
 // Catalog is the config plus the buttons with stock.
 type Catalog struct {
-	Config    domainBooth.Config `json:"config"`
+	Config    domainPOS.Config `json:"config"`
 	Buttons   []Button           `json:"buttons"`
 	UpdatedAt *time.Time         `json:"updatedAt"`
 	UpdatedBy string             `json:"updatedBy"`
@@ -72,7 +72,7 @@ type SaleInput struct {
 // SaleResult is the stored bill; Replayed is true when the client ref was
 // already used and nothing was deducted again.
 type SaleResult struct {
-	Sale     *domainBooth.Sale `json:"sale"`
+	Sale     *domainPOS.Sale `json:"sale"`
 	Replayed bool              `json:"replayed"`
 }
 
@@ -109,15 +109,15 @@ func (e *PriceChangedError) Error() string {
 // Usecase is the booth point of sale.
 type Usecase interface {
 	GetCatalog(ctx context.Context) (*Catalog, error)
-	UpdateConfig(ctx context.Context, cfg domainBooth.Config, actor string) (*Catalog, error)
+	UpdateConfig(ctx context.Context, cfg domainPOS.Config, actor string) (*Catalog, error)
 	Quote(ctx context.Context, lines []CartLine) (*Bill, error)
 	CreateSale(ctx context.Context, in SaleInput) (*SaleResult, error)
-	VoidSale(ctx context.Context, id uint, actor, reason string) (*domainBooth.Sale, error)
-	ListSales(ctx context.Context, date string) ([]domainBooth.Sale, error)
+	VoidSale(ctx context.Context, id uint, actor, reason string) (*domainPOS.Sale, error)
+	ListSales(ctx context.Context, date string) ([]domainPOS.Sale, error)
 }
 
 type usecase struct {
-	repo  domainBooth.Repository
+	repo  domainPOS.Repository
 	skus  SKUFinder
 	stock StockStore
 	tx    pkgDatabase.TxManager
@@ -126,7 +126,7 @@ type usecase struct {
 }
 
 // New builds the booth usecase.
-func New(repo domainBooth.Repository, skus SKUFinder, stock StockStore, tx pkgDatabase.TxManager) Usecase {
+func New(repo domainPOS.Repository, skus SKUFinder, stock StockStore, tx pkgDatabase.TxManager) Usecase {
 	loc, err := time.LoadLocation("Asia/Bangkok")
 	if err != nil {
 		loc = time.FixedZone("ICT", 7*3600)
@@ -136,29 +136,29 @@ func New(repo domainBooth.Repository, skus SKUFinder, stock StockStore, tx pkgDa
 
 // DefaultConfig is used until the owner saves one: the set prices the booth
 // already used, no buttons yet (each button needs an SKU from the ERP).
-func DefaultConfig() domainBooth.Config {
-	return domainBooth.Config{
-		WarehouseID: domainBooth.DefaultWarehouse,
-		Flavors:     []domainBooth.Flavor{},
-		Sets: []domainBooth.SetPrice{
+func DefaultConfig() domainPOS.Config {
+	return domainPOS.Config{
+		WarehouseID: domainPOS.DefaultWarehouse,
+		Flavors:     []domainPOS.Flavor{},
+		Sets: []domainPOS.SetPrice{
 			{Size: 1, Price: 129}, {Size: 3, Price: 289}, {Size: 5, Price: 459}, {Size: 10, Price: 890},
 		},
-		Items:    []domainBooth.Item{},
-		Discount: domainBooth.Discount{Enabled: true, Min: 1000, Type: domainBooth.DiscountBaht, Value: 50},
+		Items:    []domainPOS.Item{},
+		Discount: domainPOS.Discount{Enabled: true, Min: 1000, Type: domainPOS.DiscountBaht, Value: 50},
 	}
 }
 
-func (u *usecase) loadConfig(ctx context.Context) (domainBooth.Config, *domainBooth.ConfigRecord, error) {
+func (u *usecase) loadConfig(ctx context.Context) (domainPOS.Config, *domainPOS.ConfigRecord, error) {
 	rec, err := u.repo.GetConfig(ctx)
 	if err != nil {
-		return domainBooth.Config{}, nil, err
+		return domainPOS.Config{}, nil, err
 	}
 	if rec == nil {
 		return DefaultConfig(), nil, nil
 	}
 	cfg := rec.Data
 	if cfg.WarehouseID == 0 {
-		cfg.WarehouseID = domainBooth.DefaultWarehouse
+		cfg.WarehouseID = domainPOS.DefaultWarehouse
 	}
 	return cfg, rec, nil
 }
@@ -171,7 +171,7 @@ func (u *usecase) GetCatalog(ctx context.Context) (*Catalog, error) {
 	return u.catalog(ctx, cfg, rec)
 }
 
-func (u *usecase) catalog(ctx context.Context, cfg domainBooth.Config, rec *domainBooth.ConfigRecord) (*Catalog, error) {
+func (u *usecase) catalog(ctx context.Context, cfg domainPOS.Config, rec *domainPOS.ConfigRecord) (*Catalog, error) {
 	out := &Catalog{Config: cfg, Buttons: []Button{}}
 	if rec != nil {
 		t := rec.UpdatedAt
@@ -199,12 +199,12 @@ func (u *usecase) catalog(ctx context.Context, cfg domainBooth.Config, rec *doma
 		return nil
 	}
 	for _, f := range cfg.Flavors {
-		if err := add(f.SKUID, f.Name, domainBooth.KindFlavor, f.Color, 0); err != nil {
+		if err := add(f.SKUID, f.Name, domainPOS.KindFlavor, f.Color, 0); err != nil {
 			return nil, err
 		}
 	}
 	for _, it := range cfg.Items {
-		if err := add(it.SKUID, it.Name, domainBooth.KindItem, "", it.Price); err != nil {
+		if err := add(it.SKUID, it.Name, domainPOS.KindItem, "", it.Price); err != nil {
 			return nil, err
 		}
 	}
@@ -213,12 +213,12 @@ func (u *usecase) catalog(ctx context.Context, cfg domainBooth.Config, rec *doma
 
 var colorRe = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
 
-func (u *usecase) validateConfig(ctx context.Context, cfg domainBooth.Config) (domainBooth.Config, error) {
+func (u *usecase) validateConfig(ctx context.Context, cfg domainPOS.Config) (domainPOS.Config, error) {
 	bad := func(msg string) error { return appErrors.NewAppError("VALIDATION_ERROR", msg, 400) }
 	if cfg.WarehouseID == 0 {
-		cfg.WarehouseID = domainBooth.DefaultWarehouse
+		cfg.WarehouseID = domainPOS.DefaultWarehouse
 	}
-	if len(cfg.Flavors)+len(cfg.Items) > domainBooth.MaxConfigRows || len(cfg.Sets) > domainBooth.MaxConfigRows {
+	if len(cfg.Flavors)+len(cfg.Items) > domainPOS.MaxConfigRows || len(cfg.Sets) > domainPOS.MaxConfigRows {
 		return cfg, bad("too many buttons or set prices")
 	}
 	seen := map[uint]bool{}
@@ -272,21 +272,21 @@ func (u *usecase) validateConfig(ctx context.Context, cfg domainBooth.Config) (d
 	}
 	sort.Slice(cfg.Sets, func(i, j int) bool { return cfg.Sets[i].Size < cfg.Sets[j].Size })
 	d := cfg.Discount
-	if d.Type != domainBooth.DiscountBaht && d.Type != domainBooth.DiscountPct {
+	if d.Type != domainPOS.DiscountBaht && d.Type != domainPOS.DiscountPct {
 		return cfg, bad("discount type must be baht or percent")
 	}
-	if d.Min < 0 || d.Value < 0 || (d.Type == domainBooth.DiscountPct && d.Value > 100) {
+	if d.Min < 0 || d.Value < 0 || (d.Type == domainPOS.DiscountPct && d.Value > 100) {
 		return cfg, bad("discount values are out of range")
 	}
 	return cfg, nil
 }
 
-func (u *usecase) UpdateConfig(ctx context.Context, cfg domainBooth.Config, actor string) (*Catalog, error) {
+func (u *usecase) UpdateConfig(ctx context.Context, cfg domainPOS.Config, actor string) (*Catalog, error) {
 	cfg, err := u.validateConfig(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
-	rec := &domainBooth.ConfigRecord{ID: domainBooth.ConfigRowID, Data: cfg, UpdatedBy: actor, UpdatedAt: u.now()}
+	rec := &domainPOS.ConfigRecord{ID: domainPOS.ConfigRowID, Data: cfg, UpdatedBy: actor, UpdatedAt: u.now()}
 	if err := u.repo.SaveConfig(ctx, rec); err != nil {
 		return nil, err
 	}
@@ -294,8 +294,8 @@ func (u *usecase) UpdateConfig(ctx context.Context, cfg domainBooth.Config, acto
 }
 
 func mergeLines(lines []CartLine) (map[uint]int, error) {
-	if len(lines) == 0 || len(lines) > domainBooth.MaxLines {
-		return nil, appErrors.NewAppError("VALIDATION_ERROR", fmt.Sprintf("a bill needs 1–%d lines", domainBooth.MaxLines), 400)
+	if len(lines) == 0 || len(lines) > domainPOS.MaxLines {
+		return nil, appErrors.NewAppError("VALIDATION_ERROR", fmt.Sprintf("a bill needs 1–%d lines", domainPOS.MaxLines), 400)
 	}
 	qty := map[uint]int{}
 	for _, l := range lines {
@@ -303,8 +303,8 @@ func mergeLines(lines []CartLine) (map[uint]int, error) {
 			return nil, appErrors.NewAppError("VALIDATION_ERROR", "every line needs skuId and a positive qty", 400)
 		}
 		qty[l.SKUID] += l.Qty
-		if qty[l.SKUID] > domainBooth.MaxQtyPerLine {
-			return nil, appErrors.NewAppError("VALIDATION_ERROR", fmt.Sprintf("at most %d per SKU on one bill", domainBooth.MaxQtyPerLine), 400)
+		if qty[l.SKUID] > domainPOS.MaxQtyPerLine {
+			return nil, appErrors.NewAppError("VALIDATION_ERROR", fmt.Sprintf("at most %d per SKU on one bill", domainPOS.MaxQtyPerLine), 400)
 		}
 	}
 	return qty, nil
@@ -324,11 +324,11 @@ func (u *usecase) Quote(ctx context.Context, lines []CartLine) (*Bill, error) {
 
 func validateSale(in SaleInput) (SaleInput, map[uint]int, error) {
 	in.ClientRef = strings.TrimSpace(in.ClientRef)
-	if in.ClientRef == "" || len(in.ClientRef) > domainBooth.MaxClientRef {
+	if in.ClientRef == "" || len(in.ClientRef) > domainPOS.MaxClientRef {
 		return in, nil, appErrors.NewAppError("VALIDATION_ERROR", "clientRef is required (64 characters max)", 400)
 	}
 	switch in.PaymentMethod {
-	case domainBooth.PayCash, domainBooth.PayTransfer, domainBooth.PayCard:
+	case domainPOS.PayCash, domainPOS.PayTransfer, domainPOS.PayCard:
 	default:
 		return in, nil, appErrors.NewAppError("VALIDATION_ERROR", "paymentMethod must be cash, transfer or card", 400)
 	}
@@ -338,7 +338,7 @@ func validateSale(in SaleInput) (SaleInput, map[uint]int, error) {
 
 // planned is one locked line ready to deduct.
 type planned struct {
-	line *domainBooth.SaleLine
+	line *domainPOS.SaleLine
 	sku  *domainSKU.SKU
 	stk  *domainStock.Stock
 }
@@ -378,15 +378,15 @@ func (u *usecase) CreateSale(ctx context.Context, in SaleInput) (*SaleResult, er
 		if in.ExpectedTotal != nil && math.Abs(*in.ExpectedTotal-bill.Total) > 0.005 {
 			return &PriceChangedError{Bill: bill}
 		}
-		sale := &domainBooth.Sale{
+		sale := &domainPOS.Sale{
 			ClientRef: in.ClientRef, WarehouseID: cfg.WarehouseID,
 			SellerID: in.SellerID, SellerName: in.SellerName,
 			Lines: bill.Lines, Bags: bill.Bags, TreatLabel: bill.TreatLabel, TreatParts: bill.TreatParts,
 			TreatTotal: bill.TreatTotal, ItemsTotal: bill.ItemsTotal, Subtotal: bill.Subtotal,
 			Discount: bill.Discount, Total: bill.Total, PaymentMethod: in.PaymentMethod,
-			Status: domainBooth.StatusDone, CreatedAt: u.now(),
+			Status: domainPOS.StatusDone, CreatedAt: u.now(),
 		}
-		if in.PaymentMethod == domainBooth.PayCash {
+		if in.PaymentMethod == domainPOS.PayCash {
 			received := bill.Total
 			if in.CashReceived != nil {
 				received = *in.CashReceived
@@ -461,8 +461,8 @@ func (u *usecase) CreateSale(ctx context.Context, in SaleInput) (*SaleResult, er
 
 // allocateLots takes qty from the earliest-expiring lots first (FEFO). What
 // the lots cannot cover is legacy stock without lot records.
-func allocateLots(lots []domainStock.StockLot, qty int) []domainBooth.LotAlloc {
-	var out []domainBooth.LotAlloc
+func allocateLots(lots []domainStock.StockLot, qty int) []domainPOS.LotAlloc {
+	var out []domainPOS.LotAlloc
 	for _, lot := range lots {
 		if qty <= 0 {
 			break
@@ -475,22 +475,22 @@ func allocateLots(lots []domainStock.StockLot, qty int) []domainBooth.LotAlloc {
 		if take > qty {
 			take = qty
 		}
-		out = append(out, domainBooth.LotAlloc{LotID: lot.ID, LotNumber: lot.LotNumber, Qty: take})
+		out = append(out, domainPOS.LotAlloc{LotID: lot.ID, LotNumber: lot.LotNumber, Qty: take})
 		qty -= take
 	}
 	return out
 }
 
-func (u *usecase) moveOut(ctx context.Context, sale *domainBooth.Sale, p planned, wh uint) error {
+func (u *usecase) moveOut(ctx context.Context, sale *domainPOS.Sale, p planned, wh uint) error {
 	if _, err := u.stock.UpdateQuantity(ctx, p.sku.ID, wh, -p.line.Qty); err != nil {
 		return err
 	}
 	current := p.stk.Quantity
-	movement := func(lot *domainBooth.LotAlloc, qty int, note string) error {
+	movement := func(lot *domainPOS.LotAlloc, qty int, note string) error {
 		m := &domainStock.StockMovement{
-			SKUID: p.sku.ID, SKUCode: p.sku.SKU, WarehouseID: wh, Channel: domainBooth.Channel,
+			SKUID: p.sku.ID, SKUCode: p.sku.SKU, WarehouseID: wh, Channel: domainPOS.Channel,
 			Type: domainStock.MovementOut, Quantity: qty, BeforeQty: current, AfterQty: current - qty,
-			ReferenceType: domainBooth.RefTypeSale, ReferenceID: sale.SaleNo, Note: note, CreatedAt: u.now(),
+			ReferenceType: domainPOS.RefTypeSale, ReferenceID: sale.SaleNo, Note: note, CreatedAt: u.now(),
 		}
 		if lot != nil {
 			id := lot.LotID
@@ -521,12 +521,12 @@ func (u *usecase) moveOut(ctx context.Context, sale *domainBooth.Sale, p planned
 
 // VoidSale keeps the bill, marks it voided and puts every quantity back into
 // the same stock row and lots, with an IN movement that cites the bill.
-func (u *usecase) VoidSale(ctx context.Context, id uint, actor, reason string) (*domainBooth.Sale, error) {
+func (u *usecase) VoidSale(ctx context.Context, id uint, actor, reason string) (*domainPOS.Sale, error) {
 	reason = strings.TrimSpace(reason)
 	if len(reason) > 255 {
 		return nil, appErrors.NewAppError("VALIDATION_ERROR", "reason is too long (255 max)", 400)
 	}
-	var out *domainBooth.Sale
+	var out *domainPOS.Sale
 	err := u.tx.Transaction(ctx, func(txCtx context.Context) error {
 		sale, err := u.repo.FindByIDForUpdate(txCtx, id)
 		if err != nil {
@@ -535,10 +535,10 @@ func (u *usecase) VoidSale(ctx context.Context, id uint, actor, reason string) (
 		if sale == nil {
 			return appErrors.NewAppError("NOT_FOUND", "bill not found", 404)
 		}
-		if sale.Status == domainBooth.StatusVoided {
+		if sale.Status == domainPOS.StatusVoided {
 			return appErrors.NewAppError("ALREADY_VOIDED", "this bill is already voided", 409)
 		}
-		lines := append([]domainBooth.SaleLine(nil), sale.Lines...)
+		lines := append([]domainPOS.SaleLine(nil), sale.Lines...)
 		sort.Slice(lines, func(a, b int) bool { return lines[a].SKUID < lines[b].SKUID })
 		for _, l := range lines {
 			stk, err := u.stock.GetBySKUIDForUpdate(txCtx, l.SKUID, sale.WarehouseID)
@@ -558,9 +558,9 @@ func (u *usecase) VoidSale(ctx context.Context, id uint, actor, reason string) (
 				}
 			}
 			if err := u.stock.CreateMovement(txCtx, &domainStock.StockMovement{
-				SKUID: l.SKUID, SKUCode: l.SKUCode, WarehouseID: sale.WarehouseID, Channel: domainBooth.Channel,
+				SKUID: l.SKUID, SKUCode: l.SKUCode, WarehouseID: sale.WarehouseID, Channel: domainPOS.Channel,
 				Type: domainStock.MovementIn, Quantity: l.Qty, BeforeQty: current, AfterQty: current + l.Qty,
-				ReferenceType: domainBooth.RefTypeVoid, ReferenceID: sale.SaleNo,
+				ReferenceType: domainPOS.RefTypeVoid, ReferenceID: sale.SaleNo,
 				Note: truncate("ยกเลิกบิลบูธ "+sale.SaleNo+" คืนสต็อก "+reason, 255), CreatedAt: u.now(),
 			}); err != nil {
 				return err
@@ -570,7 +570,7 @@ func (u *usecase) VoidSale(ctx context.Context, id uint, actor, reason string) (
 		if err := u.repo.MarkVoided(txCtx, sale.ID, actor, reason, at); err != nil {
 			return err
 		}
-		sale.Status, sale.VoidedAt, sale.VoidedBy, sale.VoidReason = domainBooth.StatusVoided, &at, actor, reason
+		sale.Status, sale.VoidedAt, sale.VoidedBy, sale.VoidReason = domainPOS.StatusVoided, &at, actor, reason
 		out = sale
 		return nil
 	})
@@ -582,7 +582,7 @@ func (u *usecase) VoidSale(ctx context.Context, id uint, actor, reason string) (
 
 // ListSales returns the bills of one day (YYYY-MM-DD, Bangkok time), oldest
 // first; an empty date means today.
-func (u *usecase) ListSales(ctx context.Context, date string) ([]domainBooth.Sale, error) {
+func (u *usecase) ListSales(ctx context.Context, date string) ([]domainPOS.Sale, error) {
 	var day time.Time
 	if strings.TrimSpace(date) == "" {
 		n := u.now().In(u.loc)
@@ -594,7 +594,7 @@ func (u *usecase) ListSales(ctx context.Context, date string) ([]domainBooth.Sal
 		}
 		day = d
 	}
-	return u.repo.List(ctx, domainBooth.SaleFilter{From: day, To: day.AddDate(0, 0, 1), Limit: 2000})
+	return u.repo.List(ctx, domainPOS.SaleFilter{From: day, To: day.AddDate(0, 0, 1), Limit: 2000})
 }
 
 func truncate(s string, n int) string {

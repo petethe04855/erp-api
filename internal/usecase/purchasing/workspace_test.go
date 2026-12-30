@@ -124,6 +124,28 @@ func (f *wsPurchRepo) FindVoidedGoodsIssueIDs(ctx context.Context, ids []uint) (
 	return res, nil
 }
 
+func (f *wsPurchRepo) UpdateGoodsIssueMetadata(ctx context.Context, id uint, refType, refID, note string) error {
+	for i := range f.movements {
+		if f.movements[i].ID == id {
+			f.movements[i].ReferenceType = refType
+			f.movements[i].ReferenceID = refID
+			f.movements[i].Note = note
+			return nil
+		}
+	}
+	return nil
+}
+
+func (f *wsPurchRepo) UpdateGoodsIssue(ctx context.Context, m *domainStock.StockMovement) error {
+	for i := range f.movements {
+		if f.movements[i].ID == m.ID {
+			f.movements[i] = *m
+			return nil
+		}
+	}
+	return nil
+}
+
 // Creating a purchase order from the workspace screen resolves (or registers)
 // the supplier by name and computes totals / ETA on the backend.
 func TestCreatePurchaseOrder_ResolvesSupplierAndComputesTotals(t *testing.T) {
@@ -364,4 +386,240 @@ func TestVoidGoodsIssue_RejectsNonManualAndDoubleVoid(t *testing.T) {
 	// Stock must remain untouched
 	assert.Equal(t, 10, stockRepo.stocks[100].Quantity)
 	assert.Empty(t, stockRepo.movements)
+}
+
+func TestIsVoidableGoodsIssue(t *testing.T) {
+	lotID := uint(7)
+	cases := []struct {
+		name string
+		m    *domainStock.StockMovement
+		want bool
+	}{
+		{
+			name: "manual without lot",
+			m:    &domainStock.StockMovement{Type: domainStock.MovementOut, Quantity: 2, ReferenceType: "MANUAL_ISSUE"},
+			want: true,
+		},
+		{
+			name: "booth manual issue with lot",
+			m:    &domainStock.StockMovement{Type: domainStock.MovementOut, Quantity: 3, ReferenceType: "BOOTH", StockLotID: &lotID},
+			want: true,
+		},
+		{
+			name: "pos manual issue with lot",
+			m:    &domainStock.StockMovement{Type: domainStock.MovementOut, Quantity: 3, ReferenceType: "POS", StockLotID: &lotID},
+			want: true,
+		},
+		{
+			name: "shopee manual issue with lot",
+			m:    &domainStock.StockMovement{Type: domainStock.MovementOut, Quantity: 1, ReferenceType: "Shopee", StockLotID: &lotID},
+			want: true,
+		},
+		{
+			name: "booth POS sale must not be voidable here",
+			m:    &domainStock.StockMovement{Type: domainStock.MovementOut, Quantity: 1, ReferenceType: "BOOTH_SALE", StockLotID: &lotID},
+			want: false,
+		},
+		{
+			name: "daily stock out must not be voidable here",
+			m:    &domainStock.StockMovement{Type: domainStock.MovementOut, Quantity: 1, ReferenceType: "STOCK_OUT", StockLotID: &lotID},
+			want: false,
+		},
+		{
+			name: "order direct shipment must not be voidable here",
+			m:    &domainStock.StockMovement{Type: domainStock.MovementOut, Quantity: 1, ReferenceType: "DIRECT", StockLotID: &lotID},
+			want: false,
+		},
+		{
+			name: "IN movement must not be voidable",
+			m:    &domainStock.StockMovement{Type: domainStock.MovementIn, Quantity: 1, ReferenceType: "MANUAL"},
+			want: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, usecasePurchasing.IsVoidableGoodsIssue(tc.m))
+		})
+	}
+}
+
+func TestVoidGoodsIssue_RestoresLotQuantityAndRecordsLotID(t *testing.T) {
+	lotID := uint(55)
+	repo := newWSRepo()
+	repo.movements = []domainStock.StockMovement{
+		{
+			ID:            159,
+			SKUID:         100,
+			SKUCode:       "SKU-A",
+			WarehouseID:   1,
+			StockLotID:    &lotID,
+			Type:          domainStock.MovementOut,
+			Quantity:      3,
+			ReferenceType: "BOOTH",
+			ReferenceID:   "BOOTH-20261227-150154",
+			Note:          "ออกบูธ",
+		},
+	}
+	stockRepo := &fakeStockRepoP{
+		stocks: map[uint]*domainStock.Stock{
+			100: {SKUID: 100, WarehouseID: 1, Quantity: 7, AvailableQty: 7},
+		},
+		lots: map[uint]*domainStock.StockLot{
+			lotID: {ID: lotID, SKUID: 100, WarehouseID: 1, Quantity: 7, AvailableQty: 7},
+		},
+	}
+	uc := usecasePurchasing.NewPurchasingUsecaseWithTx(nil, repo,
+		&fakeSKURepo{items: map[string]*domainSKU.SKU{}}, stockRepo, inlineTxMgrP{})
+
+	rev, err := uc.VoidGoodsIssue(context.Background(), 159, "กรอกจำนวนผิด")
+	require.NoError(t, err)
+	require.NotNil(t, rev)
+	require.NotNil(t, rev.StockLotID)
+	assert.Equal(t, lotID, *rev.StockLotID)
+	assert.Equal(t, 10, stockRepo.stocks[100].Quantity)
+	assert.Equal(t, 10, stockRepo.stocks[100].AvailableQty)
+	assert.Equal(t, 10, stockRepo.lots[lotID].Quantity)
+	assert.Equal(t, 10, stockRepo.lots[lotID].AvailableQty)
+}
+
+func TestUpdateGoodsIssue_MetadataOnlyDoesNotTouchStock(t *testing.T) {
+	lotID := uint(55)
+	repo := newWSRepo()
+	repo.movements = []domainStock.StockMovement{
+		{
+			ID:            70,
+			SKUID:         100,
+			SKUCode:       "SKU-A",
+			WarehouseID:   1,
+			StockLotID:    &lotID,
+			Type:          domainStock.MovementOut,
+			Quantity:      3,
+			ReferenceType: "Manual",
+			ReferenceID:   "OLD-REF",
+			Note:          "old reason",
+		},
+	}
+	stockRepo := &fakeStockRepoP{
+		stocks: map[uint]*domainStock.Stock{
+			100: {SKUID: 100, WarehouseID: 1, Quantity: 7, AvailableQty: 7},
+		},
+		lots: map[uint]*domainStock.StockLot{
+			lotID: {ID: lotID, SKUID: 100, WarehouseID: 1, Quantity: 7, AvailableQty: 7},
+		},
+	}
+	uc := usecasePurchasing.NewPurchasingUsecaseWithTx(nil, repo,
+		&fakeSKURepo{items: map[string]*domainSKU.SKU{"SKU-A": {ID: 100, SKU: "SKU-A"}}},
+		stockRepo, inlineTxMgrP{})
+
+	updated, err := uc.UpdateGoodsIssue(context.Background(), 70, usecasePurchasing.UpdateGoodsIssueInput{
+		SKU:      "sku-a",
+		Qty:      3,
+		Reason:   "แก้เหตุผลใหม่",
+		Channel:  "Booth",
+		OrderRef: "BOOTH-NEW",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, uint(70), updated.ID)
+	assert.Equal(t, "Booth", updated.ReferenceType)
+	assert.Equal(t, "BOOTH-NEW", updated.ReferenceID)
+	assert.Equal(t, "แก้เหตุผลใหม่", updated.Note)
+	// Stock and lot must remain untouched; no reversal movements created.
+	assert.Equal(t, 7, stockRepo.stocks[100].Quantity)
+	assert.Equal(t, 7, stockRepo.lots[lotID].Quantity)
+	assert.Empty(t, stockRepo.movements)
+}
+
+func TestUpdateGoodsIssue_QuantityChangeUpdatesInPlaceWithoutExtraRows(t *testing.T) {
+	lotID := uint(55)
+	repo := newWSRepo()
+	repo.movements = []domainStock.StockMovement{
+		{
+			ID:            71,
+			SKUID:         100,
+			SKUCode:       "SKU-A",
+			WarehouseID:   1,
+			StockLotID:    &lotID,
+			Type:          domainStock.MovementOut,
+			Quantity:      3,
+			ReferenceType: "BOOTH",
+			ReferenceID:   "BOOTH-01",
+			Note:          "ออกบูธ",
+		},
+	}
+	stockRepo := &fakeStockRepoP{
+		stocks: map[uint]*domainStock.Stock{
+			100: {SKUID: 100, WarehouseID: 1, Quantity: 7, AvailableQty: 7},
+		},
+		lots: map[uint]*domainStock.StockLot{
+			lotID: {ID: lotID, SKUID: 100, WarehouseID: 1, Quantity: 7, AvailableQty: 7},
+		},
+	}
+	uc := usecasePurchasing.NewPurchasingUsecaseWithTx(nil, repo,
+		&fakeSKURepo{items: map[string]*domainSKU.SKU{"SKU-A": {ID: 100, SKU: "SKU-A"}}},
+		stockRepo, inlineTxMgrP{})
+
+	// Increase quantity from 3 to 5: restore 3 (7 -> 10), deduct 5 (10 -> 5), update row 71 in place.
+	updated, err := uc.UpdateGoodsIssue(context.Background(), 71, usecasePurchasing.UpdateGoodsIssueInput{
+		SKU:      "SKU-A",
+		Qty:      5,
+		Reason:   "แก้จำนวนจาก 3 เป็น 5",
+		Channel:  "Booth",
+		OrderRef: "BOOTH-01",
+	})
+	require.NoError(t, err)
+	require.NotNil(t, updated)
+	assert.Equal(t, uint(71), updated.ID)
+	assert.Equal(t, 5, updated.Quantity)
+	assert.Equal(t, 5, stockRepo.stocks[100].Quantity)
+	assert.Equal(t, 5, stockRepo.lots[lotID].Quantity)
+	// No void or extra OUT movement rows created!
+	assert.Empty(t, stockRepo.movements)
+	assert.Len(t, repo.movements, 1)
+	assert.Equal(t, 5, repo.movements[0].Quantity)
+
+	// Decrease quantity from 5 to 2: restore 5 (5 -> 10), deduct 2 (10 -> 8), still row 71 in place.
+	updated, err = uc.UpdateGoodsIssue(context.Background(), 71, usecasePurchasing.UpdateGoodsIssueInput{
+		SKU:      "SKU-A",
+		Qty:      2,
+		Reason:   "ลดจำนวนเหลือ 2",
+		Channel:  "Booth",
+		OrderRef: "BOOTH-01",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, uint(71), updated.ID)
+	assert.Equal(t, 2, updated.Quantity)
+	assert.Equal(t, 8, stockRepo.stocks[100].Quantity)
+	assert.Equal(t, 8, stockRepo.lots[lotID].Quantity)
+	assert.Empty(t, stockRepo.movements)
+	assert.Len(t, repo.movements, 1)
+	assert.Equal(t, 2, repo.movements[0].Quantity)
+}
+
+func TestUpdateGoodsIssue_RejectsNonManualAndAlreadyVoided(t *testing.T) {
+	repo := newWSRepo()
+	repo.movements = []domainStock.StockMovement{
+		{ID: 80, SKUID: 100, SKUCode: "SKU-A", WarehouseID: 1, Type: domainStock.MovementOut, Quantity: 1, ReferenceType: "BOOTH_SALE"},
+		{ID: 81, SKUID: 100, SKUCode: "SKU-A", WarehouseID: 1, Type: domainStock.MovementOut, Quantity: 1, ReferenceType: "MANUAL_ISSUE"},
+	}
+	repo.voidedIDs[81] = true
+	stockRepo := &fakeStockRepoP{stocks: map[uint]*domainStock.Stock{100: {SKUID: 100, WarehouseID: 1, Quantity: 10, AvailableQty: 10}}}
+	uc := usecasePurchasing.NewPurchasingUsecaseWithTx(nil, repo,
+		&fakeSKURepo{items: map[string]*domainSKU.SKU{"SKU-A": {ID: 100, SKU: "SKU-A"}}},
+		stockRepo, inlineTxMgrP{})
+
+	_, err := uc.UpdateGoodsIssue(context.Background(), 80, usecasePurchasing.UpdateGoodsIssueInput{SKU: "SKU-A", Qty: 2, Reason: "x"})
+	var appErr *appErrors.AppError
+	require.True(t, errors.As(err, &appErr))
+	assert.Equal(t, 400, appErr.StatusCode)
+
+	_, err = uc.UpdateGoodsIssue(context.Background(), 81, usecasePurchasing.UpdateGoodsIssueInput{SKU: "SKU-A", Qty: 2, Reason: "x"})
+	require.True(t, errors.As(err, &appErr))
+	assert.Equal(t, 409, appErr.StatusCode)
+
+	// Invalid channel outside goods-issue whitelist must be rejected with 400.
+	_, err = uc.UpdateGoodsIssue(context.Background(), 80, usecasePurchasing.UpdateGoodsIssueInput{SKU: "SKU-A", Qty: 2, Channel: "BOOTH_SALE"})
+	require.True(t, errors.As(err, &appErr))
+	assert.Equal(t, 400, appErr.StatusCode)
+	assert.Equal(t, "INVALID_CHANNEL", appErr.Code)
 }
